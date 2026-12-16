@@ -1,0 +1,551 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>铃响之前</title>
+<link rel="icon" href="index.icon.png">
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png">
+<style>
+/* 全屏游戏画布，单一暗色，金色开始键 */
+:root {
+  --bg: #140f1d;
+  --shell: #2a2140;
+  --edge: #0a0710;
+  --rim: #5b4a6a;
+  --gold: #f6c64a;
+  --gold-dk: #a07a1a;
+  --ink: #fff6e8;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body.touch, body.touch #stage { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#stage {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100vw;
+  height: 100vh;
+  background: var(--bg);
+  transform-origin: 0 0;
+  overflow: hidden;
+}
+#canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  outline: none;
+  touch-action: none;
+  image-rendering: pixelated;
+}
+/* 手机按键：放在游戏画面左右两边的空位里 */
+.pad {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+body.touch .pad { display: block; }
+#padL { left: 0; }
+#padR { right: 0; }
+#dpad {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: var(--dpad);
+  height: var(--dpad);
+  transform: translate(-50%, -50%);
+}
+#dpad .arm {
+  color: var(--ink);
+  position: absolute;
+  background: var(--shell);
+  box-shadow: inset 0 0 0 3px var(--rim), 0 4px 0 0 var(--edge);
+  display: grid;
+  place-items: center;
+}
+#dpad .arm.on { background: var(--gold); box-shadow: inset 0 0 0 3px var(--gold-dk); }
+#dpad .arm svg { width: 40%; height: 40%; }
+#dpad .u { left: 33.3%; top: 0; width: 33.4%; height: 36%; }
+#dpad .d { left: 33.3%; bottom: 0; width: 33.4%; height: 36%; }
+#dpad .l { top: 33.3%; left: 0; height: 33.4%; width: 36%; }
+#dpad .r { top: 33.3%; right: 0; height: 33.4%; width: 36%; }
+#dpad .c { position: absolute; left: 33.3%; top: 33.3%; width: 33.4%; height: 33.4%; background: var(--shell); box-shadow: 0 4px 0 0 var(--edge); }
+.btn {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--shell);
+  box-shadow: inset 0 0 0 3px var(--rim), 0 4px 0 0 var(--edge);
+  color: var(--ink);
+  font: 700 var(--fs)/1 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+}
+.btn.big { background: #5a3d2b; box-shadow: inset 0 0 0 3px var(--gold-dk), 0 4px 0 0 var(--edge); color: var(--gold); }
+.btn.on { background: var(--gold); color: #120d1b; transform: translateY(3px); box-shadow: inset 0 0 0 3px var(--gold-dk); }
+#pause {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 30px;
+  border-radius: 4px;
+  font-size: 14px;
+}
+#gate {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background:
+    repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0 2px, transparent 2px 4px),
+    var(--shell);
+}
+#gate[hidden] { display: none !important; }
+#play {
+  width: clamp(72px, 14vw, 120px);
+  aspect-ratio: 1;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  background: var(--gold);
+  box-shadow: inset -6px -6px 0 var(--gold-dk), 0 0 0 4px var(--edge), 0 8px 0 4px var(--edge);
+  display: grid;
+  place-items: center;
+}
+#play:focus-visible { outline: 3px solid var(--ink); outline-offset: 6px; }
+#play:active { transform: translateY(4px); box-shadow: inset -6px -6px 0 var(--gold-dk), 0 0 0 4px var(--edge), 0 4px 0 4px var(--edge); }
+#play svg { width: 44%; height: 44%; margin-left: 8%; }
+#bar {
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: 18%;
+  height: 10px;
+  background: var(--edge);
+  box-shadow: 0 0 0 3px var(--rim);
+}
+#bar[hidden] { display: none !important; }
+#fill { height: 100%; width: 0%; background: var(--gold); transition: width 0.2s steps(8); }
+#err { position: absolute; left: 8%; right: 8%; bottom: 8%; text-align: center; font: 14px/1.5 system-ui, sans-serif; color: #ff9aa8; }
+@media (prefers-reduced-motion: reduce) { #fill { transition: none; } }
+</style>
+
+<div id="stage">
+  <canvas id="canvas" tabindex="0">HTML5 canvas appears to be unsupported in the current browser.</canvas>
+  <div id="padL" class="pad">
+    <div id="pause" class="btn" data-code="Numpad7" data-key="Numpad7" aria-label="暂停">Ⅱ</div>
+    <div id="dpad">
+      <div class="arm u" data-dir="u"><svg viewBox="0 0 5 3" shape-rendering="crispEdges"><path fill="currentColor" d="M2 0h1v1h1v1h1v1H0V2h1V1h1z"/></svg></div>
+      <div class="arm d" data-dir="d"><svg viewBox="0 0 5 3" shape-rendering="crispEdges" style="transform:rotate(180deg)"><path fill="currentColor" d="M2 0h1v1h1v1h1v1H0V2h1V1h1z"/></svg></div>
+      <div class="arm l" data-dir="l"><svg viewBox="0 0 5 3" shape-rendering="crispEdges" style="transform:rotate(-90deg)"><path fill="currentColor" d="M2 0h1v1h1v1h1v1H0V2h1V1h1z"/></svg></div>
+      <div class="arm r" data-dir="r"><svg viewBox="0 0 5 3" shape-rendering="crispEdges" style="transform:rotate(90deg)"><path fill="currentColor" d="M2 0h1v1h1v1h1v1H0V2h1V1h1z"/></svg></div>
+      <div class="c"></div>
+    </div>
+  </div>
+  <div id="padR" class="pad">
+    <div class="btn" data-slot="0"></div>
+    <div class="btn" data-slot="1"></div>
+    <div class="btn" data-slot="2"></div>
+    <div class="btn" data-slot="3"></div>
+    <div class="btn" data-slot="4"></div>
+    <div class="btn" data-slot="5"></div>
+  </div>
+  </div>
+  <div id="gate">
+    <button id="play" aria-label="开始">
+      <svg viewBox="0 0 10 12" shape-rendering="crispEdges" aria-hidden="true"><path fill="#120d1b" d="M0 0h2v1h2v1h2v1h2v1h2v4h-2v1h-2v1h-2v1h-2v1h-2z"/></svg>
+    </button>
+    <div id="bar" hidden><div id="fill"></div></div>
+    <div id="err" hidden></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const PARTS = 3;
+  const realFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (/index\.wasm(\?|$)/.test(url)) {
+      return Promise.all(
+        Array.from({ length: PARTS }, (_, i) =>
+          realFetch("engine" + i + ".wasm").then((r) => {
+            if (!r.ok) throw new Error("wasm part " + i + " " + r.status);
+            return r.arrayBuffer();
+          })
+        )
+      ).then((bufs) => {
+        const blob = new Blob(bufs, { type: "application/wasm" });
+        return new Response(blob, { status: 200, headers: { "Content-Type": "application/wasm", "Content-Length": String(blob.size) } });
+      });
+    }
+    if (/index\.pck(\?|$)/.test(url)) {
+      return realFetch("data.pck.wasm").then((r) => r.arrayBuffer()).then((buf) =>
+        new Response(buf, { status: 200, headers: { "Content-Type": "application/octet-stream", "Content-Length": String(buf.byteLength) } }));
+    }
+    return realFetch(input, init);
+  };
+})();
+</script>
+<script>
+/* 手机：永远横屏显示；画面放中间，按键放两边。触摸坐标按旋转换算后交给游戏。 */
+(function () {
+  const stage = document.getElementById("stage");
+  const canvas = document.getElementById("canvas");
+  const padL = document.getElementById("padL");
+  const padR = document.getElementById("padR");
+  const isTouch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
+  if (isTouch) document.body.classList.add("touch");
+  const G = { rot: false, cx: 0, cy: 0, cw: 640, ch: 360 };
+  window.__mogu = G;
+  // 手机倾斜（主页景深用）：换算成「画面里的」左右 / 上下倾斜角度，游戏每帧读 G.tilt
+  function onTilt(e) {
+    if (e.beta == null || e.gamma == null) return;
+    const ang = (screen.orientation && typeof screen.orientation.angle === "number") ? screen.orientation.angle : (window.orientation || 0);
+    let x = e.gamma, y = e.beta;
+    if (ang === 90) { x = e.beta; y = -e.gamma; }
+    else if (ang === 270 || ang === -90) { x = -e.beta; y = e.gamma; }
+    else if (ang === 180) { x = -e.gamma; y = -e.beta; }
+    if (G.rot) { const t = x; x = y; y = -t; }
+    G.tilt = [x, y];
+  }
+  window.addEventListener("deviceorientation", onTilt);
+  G.askTilt = function () {
+    try {
+      if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === "function")
+        DeviceOrientationEvent.requestPermission().catch(function () {});
+    } catch (_) {}
+  };
+
+  // 原始坐标读取（下面会改写 clientX/clientY 给游戏用）
+  const MX = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "clientX");
+  const MY = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "clientY");
+  const TX = window.Touch ? Object.getOwnPropertyDescriptor(Touch.prototype, "clientX") : null;
+  const TY = window.Touch ? Object.getOwnPropertyDescriptor(Touch.prototype, "clientY") : null;
+  function toLocal(x, y) { return G.rot ? [y, window.innerWidth - x] : [x, y]; }
+  function toCanvas(x, y) { const l = toLocal(x, y); return [l[0] - G.cx, l[1] - G.cy]; }
+  function patch(proto, dx, dy) {
+    if (!dx || !dy || !dx.configurable) return;
+    Object.defineProperty(proto, "clientX", { configurable: true, enumerable: true, get() { return toCanvas(dx.get.call(this), dy.get.call(this))[0]; } });
+    Object.defineProperty(proto, "clientY", { configurable: true, enumerable: true, get() { return toCanvas(dx.get.call(this), dy.get.call(this))[1]; } });
+  }
+  patch(MouseEvent.prototype, MX, MY);
+  if (window.Touch) patch(Touch.prototype, TX, TY);
+  canvas.getBoundingClientRect = function () {
+    return { x: 0, y: 0, left: 0, top: 0, width: G.cw, height: G.ch, right: G.cw, bottom: G.ch, toJSON() {} };
+  };
+
+  function layout() {
+    const W = window.innerWidth, H = window.innerHeight;
+    G.rot = isTouch && H > W;
+    const LW = G.rot ? H : W, LH = G.rot ? W : H;
+    stage.style.width = LW + "px";
+    stage.style.height = LH + "px";
+    stage.style.transform = G.rot ? "translate(" + W + "px,0) rotate(90deg)" : "none";
+    let left0 = 0, availW = LW;
+    if (isTouch) {
+      const P = Math.round(Math.min(Math.max(LW * 0.17, 118), 230));
+      padL.style.width = P + "px";
+      padR.style.width = P + "px";
+      availW = LW - 2 * P;
+      left0 = P;
+      const dp = Math.min(P - 12, LH * 0.5);
+      stage.style.setProperty("--dpad", dp + "px");
+      placeButtons(P, LH);
+    }
+    G.cw = Math.floor(Math.min(availW, LH * 16 / 9));
+    G.ch = Math.floor(G.cw * 9 / 16);
+    G.cx = left0 + Math.floor((availW - G.cw) / 2);
+    G.cy = Math.floor((LH - G.ch) / 2);
+    const dpr = window.devicePixelRatio || 1;
+    canvas.style.left = G.cx + "px";
+    canvas.style.top = G.cy + "px";
+    canvas.style.width = G.cw + "px";
+    canvas.style.height = G.ch + "px";
+    const pw = Math.round(G.cw * dpr), ph = Math.round(G.ch * dpr);
+    if (canvas.width !== pw) canvas.width = pw;
+    if (canvas.height !== ph) canvas.height = ph;
+  }
+
+  // 右边按键：2 列 × 3 行，一样大。每个格子放哪个动作可以在游戏的「设置」里换
+  // 手机按键发的是专用键（小键盘 1～7），玩家改键盘键位也不会影响手机按键
+  const ACTS = {
+    dash: ["Numpad4", "冲刺"], jump: ["Numpad1", "跳"], ult1: ["Numpad5", "大招"],
+    ult2: ["Numpad6", "援助"], shoot: ["Numpad2", "枪"], melee: ["Numpad3", "肉搏"],
+  };
+  // 按键上的字跟着游戏的语言（游戏启动、在「设置」里换语言时会调 G.setLang）
+  const PAD_LABELS = {
+    zh: { dash: "冲刺", jump: "跳", ult1: "大招", ult2: "援助", shoot: "枪", melee: "肉搏" },
+    en: { dash: "Dash", jump: "Jump", ult1: "Ult", ult2: "Aid", shoot: "Shoot", melee: "Melee" },
+    ja: { dash: "ダッシュ", jump: "ジャンプ", ult1: "必殺", ult2: "援護", shoot: "撃つ", melee: "殴る" },
+  };
+  let padLang = "zh";
+  const PAD_DEFAULT = ["dash", "jump", "ult1", "ult2", "shoot", "melee"];
+  let pad = PAD_DEFAULT.slice();
+  try {
+    const saved = JSON.parse(localStorage.getItem("mogu_pad") || "null");
+    if (Array.isArray(saved) && saved.length === 6 && saved.every(function (k) { return ACTS[k]; })) pad = saved;
+  } catch (_) {}
+  function applyPad() {
+    padR.querySelectorAll(".btn").forEach(function (b) {
+      const a = ACTS[pad[+b.dataset.slot]];
+      b.dataset.code = a[0];
+      b.dataset.key = a[0];
+      b.textContent = (PAD_LABELS[padLang] || PAD_LABELS.zh)[pad[+b.dataset.slot]] || a[1];
+      b.classList.toggle("big", pad[+b.dataset.slot] === "jump" || pad[+b.dataset.slot] === "shoot");
+    });
+  }
+  G.getPad = function () { return pad.slice(); };
+  G.setPad = function (arr) {
+    if (!Array.isArray(arr) || arr.length !== 6) return;
+    pad = arr.slice();
+    try { localStorage.setItem("mogu_pad", JSON.stringify(pad)); } catch (_) {}
+    applyPad();
+    layout();
+  };
+  G.setLang = function (l) {
+    if (!PAD_LABELS[l]) return;
+    padLang = l;
+    applyPad();
+    layout();
+  };
+  applyPad();
+
+  function placeButtons(P, LH) {
+    const s = Math.min((P - 16) / 2, LH / 3.7);
+    const fs = Math.max(13, Math.round(s * 0.28));
+    stage.style.setProperty("--fs", fs + "px");
+    const cols = [P / 2 - s - 3, P / 2 + 3];
+    const rows = [0.24, 0.52, 0.8];
+    padR.querySelectorAll(".btn").forEach(function (b) {
+      const i = +b.dataset.slot;
+      b.style.left = cols[i % 2] + "px";
+      b.style.top = (LH * rows[Math.floor(i / 2)] - s / 2) + "px";
+      b.style.width = s + "px";
+      b.style.height = s + "px";
+      const n = b.textContent.length, latin = /^[A-Za-z]+$/.test(b.textContent);
+      const k = n <= 1 ? 1.3 : latin ? 0.8 : n <= 2 ? 0.95 : n <= 3 ? 0.8 : 0.66;
+      b.style.fontSize = Math.round(fs * k) + "px";
+    });
+  }
+
+  // ---- 按键 → 键盘事件 ----
+  // 发给游戏的按键：同一个键「按下」至少保持 70 毫秒、「松开」至少 40 毫秒再按下一次，
+  // 手机卡的时候按得很快也不会被游戏漏掉
+  const keyQ = {};
+  function sendKey(code, k, down) {
+    canvas.dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", { code: code, key: k, bubbles: true, cancelable: true }));
+  }
+  function pump(code) {
+    const q = keyQ[code];
+    if (q.busy || q.list.length === 0) return;
+    const down = q.list.shift();
+    if (down === q.isDown) { pump(code); return; }
+    q.isDown = down;
+    sendKey(code, q.k, down);
+    q.busy = true;
+    setTimeout(function () { q.busy = false; pump(code); }, down ? 70 : 40);
+  }
+  function key(code, k, down) {
+    const q = keyQ[code] || (keyQ[code] = { list: [], busy: false, isDown: false, k: k });
+    q.k = k;
+    q.list.push(down);
+    pump(code);
+  }
+  // 右边的按键：每根手指各管各的，手指滑到哪个按键上就按哪个（从「枪」滑到「跳」不用抬手）
+  const fingers = {};          // pointerId -> 正在按的按键
+  const pressCount = new Map(); // 按键 -> 有几根手指在按
+  function press(b, on) {
+    const n = (pressCount.get(b) || 0) + (on ? 1 : -1);
+    pressCount.set(b, Math.max(0, n));
+    if (on && n === 1) { b.classList.add("on"); key(b.dataset.code, b.dataset.key, true); }
+    if (!on && n <= 0) { b.classList.remove("on"); key(b.dataset.code, b.dataset.key, false); }
+  }
+  function btnAt(e) {
+    const el = document.elementFromPoint(MX.get.call(e), MY.get.call(e));
+    return el && el.closest ? el.closest("#padR .btn") : null;
+  }
+  function track(e) {
+    const b = btnAt(e);
+    const old = fingers[e.pointerId] || null;
+    if (b === old) return;
+    if (old) press(old, false);
+    if (b) press(b, true);
+    fingers[e.pointerId] = b;
+  }
+  function untrack(e) {
+    const old = fingers[e.pointerId];
+    if (old) press(old, false);
+    delete fingers[e.pointerId];
+  }
+  padR.addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    try { padR.setPointerCapture(e.pointerId); } catch (_) {}
+    track(e);
+  });
+  padR.addEventListener("pointermove", function (e) {
+    if (!(e.pointerId in fingers)) return;
+    e.preventDefault();
+    track(e);
+  });
+  padR.addEventListener("pointerup", untrack);
+  padR.addEventListener("pointercancel", untrack);
+  padR.addEventListener("lostpointercapture", untrack);
+
+  document.querySelectorAll("#padL .btn").forEach(function (b) {
+    let held = false;
+    function down(e) {
+      e.preventDefault();
+      if (e.pointerId !== undefined && b.setPointerCapture) { try { b.setPointerCapture(e.pointerId); } catch (_) {} }
+      if (held) return;
+      held = true;
+      b.classList.add("on");
+      key(b.dataset.code, b.dataset.key, true);
+    }
+    function up(e) {
+      if (e) e.preventDefault();
+      if (!held) return;
+      held = false;
+      b.classList.remove("on");
+      key(b.dataset.code, b.dataset.key, false);
+    }
+    b.addEventListener("pointerdown", down);
+    b.addEventListener("pointerup", up);
+    b.addEventListener("pointercancel", up);
+    b.addEventListener("lostpointercapture", function () { up(); });
+  });
+
+  // ---- 方向键：一整块，按住滑动可以换方向（8 方向） ----
+  const dpad = document.getElementById("dpad");
+  const arms = { u: dpad.querySelector(".u"), d: dpad.querySelector(".d"), l: dpad.querySelector(".l"), r: dpad.querySelector(".r") };
+  const DK = { u: ["ArrowUp", "ArrowUp"], d: ["ArrowDown", "ArrowDown"], l: ["ArrowLeft", "ArrowLeft"], r: ["ArrowRight", "ArrowRight"] };
+  const state = { u: false, d: false, l: false, r: false };
+  let dpId = null;
+  function setDir(want) {
+    for (const k in state) {
+      if (state[k] !== !!want[k]) {
+        state[k] = !!want[k];
+        arms[k].classList.toggle("on", state[k]);
+        key(DK[k][0], DK[k][1], state[k]);
+      }
+    }
+  }
+  function dirFrom(e) {
+    const rx = MX.get.call(e), ry = MY.get.call(e);
+    const rc = dpad.getBoundingClientRect();
+    const cxp = rc.left + rc.width / 2, cyp = rc.top + rc.height / 2;
+    let dx = rx - cxp, dy = ry - cyp;
+    if (G.rot) { const t = dx; dx = dy; dy = -t; }
+    const len = Math.hypot(dx, dy);
+    if (len < dpad.offsetWidth * 0.12) return {};
+    const nx = dx / len, ny = dy / len;
+    // 横向优先：手指要明显往上/往下推才算「上」「下」，往右走时手指稍微偏一点不会误蹲、误抓梯子
+    return { l: nx < -0.38, r: nx > 0.38, u: ny < -0.78, d: ny > 0.78 };
+  }
+  dpad.addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    dpId = e.pointerId;
+    try { dpad.setPointerCapture(e.pointerId); } catch (_) {}
+    setDir(dirFrom(e));
+  });
+  dpad.addEventListener("pointermove", function (e) {
+    if (e.pointerId !== dpId) return;
+    e.preventDefault();
+    setDir(dirFrom(e));
+  });
+  function dpEnd(e) {
+    if (e && e.pointerId !== dpId) return;
+    dpId = null;
+    setDir({});
+  }
+  dpad.addEventListener("pointerup", dpEnd);
+  dpad.addEventListener("pointercancel", dpEnd);
+  dpad.addEventListener("lostpointercapture", dpEnd);
+  document.querySelectorAll(".pad").forEach(function (p) {
+    p.addEventListener("touchstart", function (e) { e.preventDefault(); }, { passive: false });
+    p.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  });
+
+  if (isTouch) {
+    // 两根手指一起按的时候，别让浏览器当成缩放、滚动、双击放大，把按键打断
+    document.addEventListener("touchmove", function (e) { e.preventDefault(); }, { passive: false });
+    document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+    document.addEventListener("gesturechange", function (e) { e.preventDefault(); });
+    document.addEventListener("dblclick", function (e) { e.preventDefault(); });
+  }
+  window.addEventListener("resize", layout);
+  window.addEventListener("orientationchange", function () { setTimeout(layout, 120); });
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", layout);
+  layout();
+  G.layout = layout;
+  G.isTouch = isTouch;
+})();
+</script>
+<script src="index.js"></script>
+<script>
+(function () {
+  const GODOT_CONFIG = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13090492,"index.wasm":39509339},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+  const gate = document.getElementById("gate");
+  const play = document.getElementById("play");
+  const bar = document.getElementById("bar");
+  const fill = document.getElementById("fill");
+  const err = document.getElementById("err");
+  const engine = new Engine(GODOT_CONFIG);
+  let started = false;
+
+  function showError(msg) {
+    err.hidden = false;
+    err.textContent = msg;
+    bar.hidden = true;
+  }
+
+  function start() {
+    if (started) return;
+    started = true;
+    if (window.__mogu && window.__mogu.askTilt) window.__mogu.askTilt();
+    if (window.__mogu && window.__mogu.isTouch) {
+      try {
+        const el = document.documentElement;
+        const p = el.requestFullscreen ? el.requestFullscreen() : null;
+        if (p && p.then) p.then(function () {
+          if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function () {});
+          setTimeout(window.__mogu.layout, 200);
+        }).catch(function () {});
+      } catch (_) {}
+    }
+    play.hidden = true;
+    bar.hidden = false;
+    const missing = Engine.getMissingFeatures({ threads: false });
+    if (missing.length) {
+      showError("这个浏览器不支持：" + missing.join("、"));
+      return;
+    }
+    engine.startGame({
+      onProgress: function (cur, total) {
+        if (total > 0) fill.style.width = Math.round((cur / total) * 100) + "%";
+      },
+    }).then(function () {
+      gate.hidden = true;
+      document.getElementById("canvas").focus();
+    }, function (e) {
+      showError("加载失败：" + (e && e.message ? e.message : e));
+    });
+  }
+
+  play.addEventListener("click", start);
+  if (window.__autostart) start();
+})();
+</script>
+
+</body></html>
