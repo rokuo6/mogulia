@@ -1,8 +1,11 @@
 // 乒乓球小游戏的画面、声音和操作。规则和物理在 core.js。
 // 用法：PingPong.open({ level, target, onEnd({win, score, best}), onClose() })，PingPong.close()
 //   level 0/1/2 可不填：不填就先出现选难度的三个胡萝卜按钮。target 默认 7 分一局。
+//   parent 可填一个元素（比如 gal 的画面容器），不填就铺满整页。画面固定横屏 16:9。
+// 也可以用 iframe：index.html?embed=1&level=1&target=7，打完会 postMessage 给外层 { type:'pingpong-end', win, score, best, level }，点 × 是 { type:'pingpong-close' }。
 // 依赖全局 THREE（r128）、PP_ASSETS（assets.js）、core.js。画面先画在很小的画布上，再整数倍放大，所以每个像素都一样大。
 const PingPong = (() => {
+  const WIDE_MIN = 16 / 9, WIDE_MAX = 2.2, COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
   const CAM_Z = 5.2, PLANE = PP.BODY_Z, PAD_Z = -1.56, SRC_M = 1.68 / 900;                 // 立绘 900 像素高 = 1.68 米
   const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let G = null;                                                              // 当前打开的一局（画布、场景、状态都在里面）
@@ -270,13 +273,15 @@ const PingPong = (() => {
 
   // ---------- 布局：算出低分辨率画布大小、镜头 ----------
   function layout() {
-    const box = G.root.getBoundingClientRect(), dpr = Math.min(4, window.devicePixelRatio || 1), W0 = Math.max(120, box.width * dpr), H0 = Math.max(120, box.height * dpr);
-    const S = Math.max(1, Math.round(Math.min(W0, H0) / 250)), W = Math.ceil(W0 / S), H = Math.ceil(H0 / S); if (G.L && G.L.W === W && G.L.H === H && G.L.css === S / dpr) return;
-    const dN = CAM_Z - PP.L / 2, near = Math.min(W * 0.84, H * 1.06), f = near / PP.W * dN, tallness = ppClamp((H / W - 0.6) / 1.3, 0, 1), camY = 1.92 + tallness * 1.05;
-    const row = H * ppLerp(0.86, 0.72, tallness), r = row - f * (camY - PP.H) / dN;
-    G.L = { W, H, S, css: S / dpr, f, camY, r, cx: W / 2, camX: G.L ? G.L.camX : 0, near };
-    const w = W * S / dpr + 'px', h = H * S / dpr + 'px'; for (const c of [G.gl, G.ui]) { c.style.width = w; c.style.height = h; } G.ui.width = W; G.ui.height = H; G.rd.setPixelRatio(1); G.rd.setSize(W, H, false);
-    G.root.style.setProperty('--px', S / dpr + 'px');
+    const box = G.root.getBoundingClientRect(), dpr = Math.min(4, window.devicePixelRatio || 1), bw = Math.max(160, box.width), bh = Math.max(90, box.height), rot = bh > bw * 1.15 && COARSE;
+    const aw = rot ? bh : bw, ah = rot ? bw : bh, sh = Math.min(ah, aw / WIDE_MIN), sw = Math.min(aw, sh * WIDE_MAX), W0 = sw * dpr, H0 = sh * dpr;                // 画面永远是横的：16:9，手机横屏可以再宽一点；手机竖着拿就整个转过来
+    const S = Math.max(1, Math.round(Math.min(W0, H0) / 250)), W = Math.ceil(W0 / S - 0.01), H = Math.ceil(H0 / S - 0.01), css = S / dpr, key = [W, H, css, rot, sw, sh].join(); if (G.L && G.L.key === key) return;
+    const dN = CAM_Z - PP.L / 2, near = H * 1.06, f = near / PP.W * dN, camY = 1.92;
+    const r = H * 0.86 - f * (camY - PP.H) / dN;
+    G.L = { key, W, H, S, css, rot, sw, sh, f, camY, r, cx: W / 2, camX: G.L ? G.L.camX : 0, near };
+    for (const c of [G.gl, G.ui]) { c.style.width = W * css + 'px'; c.style.height = H * css + 'px'; }
+    Object.assign(G.stage.style, { width: sw + 'px', height: sh + 'px', transform: 'translate(-50%,-50%)' + (rot ? ' rotate(90deg)' : '') }); G.ui.width = W; G.ui.height = H; G.rd.setPixelRatio(1); G.rd.setSize(W, H, false);
+    G.stage.style.setProperty('--px', css + 'px');
     const n = 0.5, fr = 16, k = n / f; G.cam.projectionMatrix.makePerspective(-W / 2 * k, W / 2 * k, r * k, -(H - r) * k, n, fr); G.cam.projectionMatrixInverse.copy(G.cam.projectionMatrix).invert();
     const wz = PP.WALL_Z - 0.1, mw = f / (CAM_Z - wz), tall = camY + r / mw + 0.05; G.wallZ = wz; G.wall.set(drawWall(mw, W / mw + 0.7, Math.max(2.6, tall)));
     const mp = f / (CAM_Z + 2.95); G.easel.set(drawEasel(mp)); G.bust.set(drawBust(mp));
@@ -412,7 +417,7 @@ const PingPong = (() => {
   function tick(dt, now) {
     layout(); const g = G.game, L = G.L, T = G.T; T.dt = dt;
     if (G.slowT > 0) { G.slowT -= dt; if (G.slowT <= 0) g.slow = 1; }
-    if (G.keys.size) { const k = (a, b) => (G.keys.has(a) || G.keys.has(b) ? 1 : 0); G.aim[0] = ppClamp(G.aim[0] + (k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA')) * dt * 2.4, -1.15, 1.15); G.aim[1] = ppClamp(G.aim[1] + (k('ArrowDown', 'KeyS') - k('ArrowUp', 'KeyW')) * dt * 2.6, 0.6, 2); }
+    if (G.keys.size) { const k = (a, b) => (G.keys.has(a) || G.keys.has(b) ? 1 : 0); G.aim[0] = ppClamp(G.aim[0] + (k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA')) * dt * 2.4, -1.15, 1.15); G.aim[1] = ppClamp(G.aim[1] + (k('ArrowDown', 'KeyS') - k('ArrowUp', 'KeyW')) * dt * 2.6, 0.6, 1.82); }
     if (G.view === 'play') g.aim(G.aim[0], G.swing > 0 ? 1.0 : G.aim[1]); else g.aim(0.42, 1.62); if (G.swing > 0) G.swing -= dt;
     if (G.view !== 'end' || g.phase !== 'over') g.update(dt);
     L.camX += (ppClamp(g.pad.x * 0.17, -0.2, 0.2) - L.camX) * (1 - Math.exp(-dt * 5));
@@ -440,8 +445,9 @@ const PingPong = (() => {
 
   // ---------- 操作：球拍跟着手指 / 鼠标，往上推就是往前挥 ----------
   function point(e) {
-    const r = G.root.getBoundingClientRect(), L = G.L; if (!L) return; const x = (e.clientX - r.left) / L.css, y = (e.clientY - r.top) / L.css - (e.pointerType === 'touch' ? 30 : 0);
-    const h = L.camY - (PP.H + 0.17), d = y > L.r + 4 ? L.f * h / (y - L.r) : 99, z = ppClamp(CAM_Z - d, 0.6, 2); G.aim = [ppClamp((x - L.cx) * (CAM_Z - z) / L.f, -1.15, 1.15), z]; G.swing = 0;
+    const r = G.root.getBoundingClientRect(), L = G.L; if (!L) return; const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;
+    const x = ((L.rot ? dy : dx) + L.sw / 2) / L.css, y = ((L.rot ? -dx : dy) + L.sh / 2) / L.css - (e.pointerType === 'touch' ? 22 : 0);
+    const h = L.camY - (PP.H + 0.17), d = y > L.r + 4 ? L.f * h / (y - L.r) : 99, z = ppClamp(CAM_Z - d, 0.6, 1.82); G.aim = [ppClamp((x - L.cx) * (CAM_Z - z) / L.f, -1.15, 1.15), z]; G.swing = 0;
   }
   function bind() {
     const el = G.root, on = (t, ev, f, o) => { t.addEventListener(ev, f, o); G.off.push(() => t.removeEventListener(ev, f, o)); };
@@ -454,11 +460,12 @@ const PingPong = (() => {
     on(window, 'keyup', (e) => G.keys.delete(e.code)); on(window, 'blur', () => G && G.keys.clear());
   }
 
-  const CSS = `.pp-root{position:fixed;inset:0;z-index:900;overflow:hidden;background:#2a1c33;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;cursor:none}
+  const CSS = `.pp-root{position:fixed;inset:0;z-index:900;overflow:hidden;background:#1c1226;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;cursor:none}
+.pp-stage{position:absolute;left:50%;top:50%;overflow:hidden}
 .pp-root canvas{image-rendering:pixelated;image-rendering:crisp-edges;image-rendering:pixelated;display:block}.pp-gl,.pp-ui{position:absolute;left:0;top:0}.pp-ui{pointer-events:none}
 .pp-root[data-view=menu],.pp-root[data-view=end]{cursor:default}
-.pp-bar{position:absolute;left:0;right:0;bottom:max(calc(var(--px)*12),env(safe-area-inset-bottom));display:flex;justify-content:center;gap:calc(var(--px)*6);pointer-events:none}
-.pp-top{position:absolute;right:calc(var(--px)*4);top:max(calc(var(--px)*4),env(safe-area-inset-top));display:flex;gap:calc(var(--px)*2);pointer-events:none}
+.pp-bar{position:absolute;left:0;right:0;bottom:calc(var(--px)*12);display:flex;justify-content:center;gap:calc(var(--px)*6);pointer-events:none}
+.pp-top{position:absolute;right:calc(var(--px)*4);top:calc(var(--px)*4);display:flex;gap:calc(var(--px)*2);pointer-events:none}
 .pp-left{right:auto;left:calc(var(--px)*4)}
 .pp-b{pointer-events:auto;border:0;padding:0;margin:0;background:none;cursor:pointer;min-width:44px;min-height:44px;display:grid;place-items:center;border-radius:0}.pp-b[hidden]{display:none}
 .pp-b canvas{transition:none}.pp-b:hover canvas{transform:translateY(calc(var(--px)*-1))}.pp-b:active canvas{transform:translateY(var(--px))}.pp-b:focus-visible{outline:calc(var(--px)*1) solid #ffd75a;outline-offset:0}`;
@@ -467,9 +474,9 @@ const PingPong = (() => {
     if (G) close(); if (!window.THREE) return false;
     if (!document.getElementById('pp-css')) { const s = document.createElement('style'); s.id = 'pp-css'; s.textContent = CSS; document.head.appendChild(s); }
     const root = document.createElement('div'); root.className = 'pp-root'; (opts.parent || document.body).appendChild(root); if (opts.parent) root.style.position = 'absolute';
-    const gl = document.createElement('canvas'), ui = document.createElement('canvas'), bar = document.createElement('div'), top = document.createElement('div'), left = document.createElement('div'); gl.className = 'pp-gl'; ui.className = 'pp-ui'; bar.className = 'pp-bar'; top.className = 'pp-top'; left.className = 'pp-top pp-left'; root.append(gl, ui, bar, left, top);
+    const gl = document.createElement('canvas'), ui = document.createElement('canvas'), bar = document.createElement('div'), top = document.createElement('div'), left = document.createElement('div'); gl.className = 'pp-gl'; ui.className = 'pp-ui'; bar.className = 'pp-bar'; top.className = 'pp-top'; left.className = 'pp-top pp-left'; const stage = document.createElement('div'); stage.className = 'pp-stage'; stage.append(gl, ui, bar, left, top); root.append(stage);
     let rd; try { rd = new THREE.WebGLRenderer({ canvas: gl, antialias: false, alpha: false, preserveDrawingBuffer: !!opts.capture }); } catch (e) { root.remove(); return false; }
-    G = { opts, root, gl, ui, bar, topbar: top, leftbar: left, rd, btns: [], parts: [], tr: [], tilt: [0, 0], keys: new Set(), off: [], aim: [0.15, 1.6], idle: 0, confetti: [], shk: 0, slowT: 0, swing: 0, view: '', T: { dt: 0, hx: 0.27, hy: 1, hz: PAD_Z, rx: 0, rz: 0, ph: 0, y: 0, steps: 0, lastStep: 0, lean: 0, leanV: 0, hair: 0, hairV: 0, sq: 1, sqV: 0, joy: 0, sad: 0, emoT: 0, emoN: 1 } };
+    G = { opts, root, stage, gl, ui, bar, topbar: top, leftbar: left, rd, btns: [], parts: [], tr: [], tilt: [0, 0], keys: new Set(), off: [], aim: [0.15, 1.6], idle: 0, confetti: [], shk: 0, slowT: 0, swing: 0, view: '', T: { dt: 0, hx: 0.27, hy: 1, hz: PAD_Z, rx: 0, rz: 0, ph: 0, y: 0, steps: 0, lastStep: 0, lean: 0, leanV: 0, hair: 0, hairV: 0, sq: 1, sqV: 0, joy: 0, sad: 0, emoT: 0, emoN: 1 } };
     Snd.init(); const me = G, img = new Image();
     img.onload = () => { if (G !== me) return; G.doll = new Doll(img); G.face = makeFace(img); buildScene(); buildUI(); bind(); G.game = new PPGame({ on: onGame }); show('menu'); if (opts.level != null) begin(opts.level); if (!opts.manual) G.raf = requestAnimationFrame(frame); if (opts.onReady) opts.onReady(); };
     img.src = PP_ASSETS.sheet; return true;

@@ -132,7 +132,7 @@ class PPGame {
     b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0;
     if (this.who === 0) { b.x = p.x; b.y = PP.H + 0.3; b.z = p.z - 0.03; } else { b.x = this.ai.x + 0.24; b.y = PP.H + 0.34; b.z = -1.55; }
   }
-  aim(x, z) { this.pad.tx = ppClamp(x, -1.15, 1.15); this.pad.tz = ppClamp(z, 0.6, 2.0); }
+  aim(x, z) { this.pad.tx = ppClamp(x, -1.15, 1.15); this.pad.tz = ppClamp(z, 0.6, 1.82); }
   serve() { if (this.phase === 'serve' && this.who === 0 && !this.toss) { this.toss = true; this.ball.vy = 1.35; this.on('toss', {}); } }
 
   // 预测：用同一套物理把球往后推
@@ -161,7 +161,7 @@ class PPGame {
     if (this.last === 1 && this.path && (this.phase === 'rally')) {
       const own = this.path.find(s => s.n > (this.needOwn ? 1 : 0) + 0 && s.z >= p.z - 0.06) || this.path.find(s => s.z >= p.z);
       if (own) {
-        p.ty = ppClamp(own.y, PP.H - 0.12, PP.H + 0.62);
+        p.ty = ppClamp(own.y, PP.H - 0.05, PP.H + 0.62);
         const d = own.x - tx; if (Math.abs(d) < 0.3) tx += ppClamp(d, -this.lv.assist, this.lv.assist);
       }
     }
