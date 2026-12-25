@@ -1,0 +1,18 @@
+All sounds are edited from asset packs by Kenney (www.kenney.nl), licensed Creative Commons Zero (CC0 1.0).
+http://creativecommons.org/publicdomain/zero/1.0/
+Free for personal, educational and commercial use; credit is not mandatory.
+
+table0-2   Impact Sounds 1.0      impactGeneric_light_001-003   (pitched up, high-passed)
+pad0-2     Impact Sounds 1.0      impactWood_light_000-002      (pitched up, high-passed)
+floor0-2   Impact Sounds 1.0      impactWood_light_002-004      (pitched up, high-passed)
+smash      Impact Sounds 1.0      impactPlank_medium_000
+net        Impact Sounds 1.0      impactSoft_medium_001
+bonk       Impact Sounds 1.0      impactPunch_medium_002
+cord       Interface Sounds 1.0   drop_001
+win1       Interface Sounds 1.0   confirmation_002
+lose1      Interface Sounds 1.0   error_004
+tap        Interface Sounds 1.0   select_001
+pop        Interface Sounds 1.0   pluck_002
+flip       Interface Sounds 1.0   switch_002
+victory    Digital Audio          threeTone1
+defeat     Digital Audio          lowThreeTone
