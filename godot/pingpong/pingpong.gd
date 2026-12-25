@@ -46,7 +46,7 @@ var _view := &""                               # menu 选难度 / play 打球 / 
 var _screen := TextureRect.new()
 var _buttons := Control.new()
 var _shown_in := {}                            # 按钮 → 在哪些界面出现
-var _aim := Vector2(0.15, 1.6)
+var _aim := Vector2(0.15, 1.8)
 var _swing := 0.0
 var _slow := 0.0
 var _now := 0.0
@@ -149,10 +149,10 @@ func _process(dt: float) -> void:
 	if _view == &"play":
 		var move := _move_input()
 		_aim += move * Vector2(2.4, 2.6) * dt
-		_aim = _aim.clamp(Vector2(-1.15, 0.6), Vector2(1.15, 1.82))
-		game.aim(_aim.x, 1.0 if _swing > 0.0 else _aim.y)
+		_aim = _aim.clamp(Vector2(-1.15, Core.REACH.x), Vector2(1.15, Core.REACH.y))
+		game.aim(_aim.x, maxf(1.0, _aim.y - 0.8) if _swing > 0.0 else _aim.y)
 	else:
-		game.aim(0.42, 1.62)
+		game.aim(0.42, 1.8)
 	_swing -= dt
 	if game.phase != Core.Phase.OVER:
 		game.update(dt)
@@ -175,7 +175,8 @@ func _gui_input(e: InputEvent) -> void:
 		return
 	var touch := e.device == InputEvent.DEVICE_ID_EMULATION              # 手指会挡住球拍，所以往上错开一点
 	var px: Vector2 = (e.position - _screen.position) / _screen.scale - Vector2(0, 22 if touch else 0)
-	_aim = stage.unproject(px).clamp(Vector2(-1.15, 0.6), Vector2(1.15, 1.82))
+	_aim = stage.unproject(px)
+	_aim.x = clampf(_aim.x, -1.15, 1.15)
 	_swing = 0.0
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		if not touch:

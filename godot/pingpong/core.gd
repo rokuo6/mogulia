@@ -22,6 +22,7 @@ const MU_FLOOR := 0.4
 const WALL_Z := -3.5
 const WALL_X := 3.4
 const BODY_Z := -1.78
+const REACH := Vector2(0.6, 2.7)   # 玩家球拍能到的最前、最后
 const TOP := H + R             # 球放在台面上时球心的高度
 const CORD_Y := H + NET        # 网顶
 
@@ -177,7 +178,9 @@ static func plan_serve(from: Vector3, side: float, tx: float, tz: float, spin: f
 	var best := Vector3.ZERO
 	var best_cost := INF
 	var b := Ball.new()
-	for T: float in [0.3, 0.27, 0.24, 0.21, 0.18]:
+	var far := maxf(1.0, from.z * side / 1.6)         # 站得远，球就飞久一点
+	for T0: float in [0.3, 0.27, 0.24, 0.21, 0.18]:
+		var T := T0 * far
 		for z1: float in [0.4, 0.55, 0.7, 0.85]:
 			var f := (from.z * side - z1) / (from.z * side - tz * side)
 			var s := solve(from, from.x + (tx - from.x) * f, z1 * side, T, w)
@@ -230,9 +233,9 @@ var best := 0
 var slow := 1.0                                      # 扣杀时的慢动作
 var ball := Ball.new()
 
-var pad := Vector3(0.15, 0.95, 1.6)                  # 玩家球拍
+var pad := Vector3(0.15, 0.95, 1.8)                  # 玩家球拍
 var pad_v := Vector3.ZERO
-var pad_aim := Vector2(0.15, 1.6)                    # 玩家想让球拍去的 (x, z)
+var pad_aim := Vector2(0.15, 1.8)                    # 玩家想让球拍去的 (x, z)
 var pad_y := 0.95
 var peak := 0.0                                      # 最近往前挥得多快
 
@@ -279,7 +282,7 @@ func start() -> void:
 
 
 func aim(x: float, z: float) -> void:
-	pad_aim = Vector2(clampf(x, -1.15, 1.15), clampf(z, 0.6, 1.82))
+	pad_aim = Vector2(clampf(x, -1.15, 1.15), clampf(z, REACH.x, REACH.y))
 
 
 func serve() -> void:
@@ -414,7 +417,7 @@ func _move_pad(dt: float) -> void:
 		if own < 0:
 			own = near
 		if own >= 0:
-			pad_y = clampf(_path_p[own].y, H - 0.05, H + 0.62)
+			pad_y = clampf(_path_p[own].y, H - (0.05 if pad.z < 1.45 else 0.4), H + 0.62)      # 退到台子后面可以救低球
 			var d := _path_p[own].x - tx
 			var help: float = lv.assist
 			if absf(d) < 0.3:
@@ -448,7 +451,15 @@ func _player_hit(px: float, d: float) -> void:
 		T = lerpf(0.6, 0.25 if high else 0.33, q)
 		top = 35.0 + 190.0 * q
 	var w := Vector3(-top, clampf(-pad_v.x * 34.0, -130.0, 130.0), 0)
-	var s := plan_shot(b.p, tx, tz, T, w, 0.035 - 0.05 * edge * rng.randf())
+	T *= maxf(1.0, b.p.z / 1.7)                                              # 站得远，球就飞久一点
+	var margin := 0.035 - 0.05 * edge * rng.randf()
+	var s := plan_shot(b.p, tx, tz, T, w, margin)
+	for i in 14:                                                             # 救低球：弧线要绕过台边，不能从台面底下穿上来
+		var te := (b.p.z - L / 2) / -s.z
+		if te <= 0.0 or b.p.y + s.y * te - 0.5 * G * te * te > TOP + 0.03:
+			break
+		T *= 1.1
+		s = plan_shot(b.p, tx, tz, T, w, margin)
 	_power = q
 	_hit_by(0, Vector3(s.x, s.y, s.z), w, { power = q, smash = q > 0.62 and high, pull = pull })
 

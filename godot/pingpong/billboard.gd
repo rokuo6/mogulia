@@ -5,10 +5,10 @@ const Core = preload("core.gd")
 
 const W := 480                                                           # 小画布，1080p 时放大 4 倍
 const H := 270
-const CAM_Z := 5.2
-const CAM_Y := 1.92
-const F := H * 1.06 / Core.W * (CAM_Z - Core.L / 2)                      # 离镜头 1 米的地方，1 米有多少像素
-const HORIZON := H * 0.86 - F * (CAM_Y - Core.H) / (CAM_Z - Core.L / 2)  # 地平线在第几行。镜头不俯仰，靠偏移画面来看球台
+const CAM_Z := 6.2
+const CAM_Y := 2.1
+const F := H * 0.912 / Core.W * (CAM_Z - Core.L / 2)                     # 离镜头 1 米的地方，1 米有多少像素
+const HORIZON := -H * 0.1                                                # 地平线在画面上面：球台靠上，下面留一大块给球拍。镜头不俯仰，靠偏移画面
 
 var size := Vector2i.ONE
 

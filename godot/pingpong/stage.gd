@@ -77,7 +77,7 @@ func project(p: Vector3) -> Vector2:
 ## 小画布上的像素 → 球拍该去的 (x, z)
 func unproject(px: Vector2) -> Vector2:
 	var d := F * (CAM_Y - (Core.H + 0.17)) / (px.y - HORIZON) if px.y > HORIZON + 4 else 99.0
-	var z := clampf(CAM_Z - d, 0.6, 1.82)
+	var z := clampf(CAM_Z - d, Core.REACH.x, Core.REACH.y)
 	return Vector2((px.x - W / 2.0) * (CAM_Z - z) / F, z)
 
 

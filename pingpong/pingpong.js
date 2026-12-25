@@ -6,7 +6,7 @@
 // 依赖全局 THREE（r128）、PP_ASSETS（assets.js）、core.js。画面先画在很小的画布上，再整数倍放大，所以每个像素都一样大。
 const PingPong = (() => {
   const WIDE_MIN = 16 / 9, WIDE_MAX = 2.2, COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-  const CAM_Z = 5.2, PLANE = PP.BODY_Z, PAD_Z = -1.56, SRC_M = 1.68 / 900;                 // 立绘 900 像素高 = 1.68 米
+  const CAM_Z = 6.2, PLANE = PP.BODY_Z, PAD_Z = -1.56, SRC_M = 1.68 / 900;                 // 立绘 900 像素高 = 1.68 米
   const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let G = null;                                                              // 当前打开的一局（画布、场景、状态都在里面）
 
@@ -154,7 +154,7 @@ const PingPong = (() => {
     // 大窗：夜空、月亮、树影
     const wt = Math.max(2.5, tall - 0.35), ww = 3.3, wb = 0.98, [x0, y0, x1, y1] = R(-ww / 2, wb, ww, wt - wb, '#151b46');
     const sky = [[21, 27, 70], [33, 38, 94], [56, 52, 122], [96, 72, 142], [150, 96, 150]], sw = x1 - x0, sh = y1 - y0, im = g.getImageData(x0, y0, sw, sh), S = im.data;
-    const mx = sw * 0.23, my = Math.max(sh - 1.1 * m, sh * 0.3), mr = 0.15 * m;
+    const mx = sw * 0.23, my = Math.max(sh - 0.6 * m, sh * 0.3), mr = 0.15 * m;
     for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
       const t = (BAY[(y & 3) * 4 + (x & 3)] + 0.5) / 16, dm = Math.hypot(x - mx, y - my), glow = Math.max(0, 1 - dm / (mr * 3.4)) * 1.4, f = Math.pow(y / sh, 1.5) * 4.2 + glow;
       const p = sky[ppClamp(Math.floor(f + t), 0, 4)], o = (y * sw + x) * 4; let q = p; if (dm < mr) q = dm > mr - 1.2 && x > mx ? [240, 206, 140] : [255, 238, 184]; S[o] = q[0]; S[o + 1] = q[1]; S[o + 2] = q[2];
@@ -276,8 +276,8 @@ const PingPong = (() => {
     const box = G.root.getBoundingClientRect(), dpr = Math.min(4, window.devicePixelRatio || 1), bw = Math.max(160, box.width), bh = Math.max(90, box.height), rot = bh > bw * 1.15 && COARSE;
     const aw = rot ? bh : bw, ah = rot ? bw : bh, sh = Math.min(ah, aw / WIDE_MIN), sw = Math.min(aw, sh * WIDE_MAX), W0 = sw * dpr, H0 = sh * dpr;                // 画面永远是横的：16:9，手机横屏可以再宽一点；手机竖着拿就整个转过来
     const S = Math.max(1, Math.round(Math.min(W0, H0) / 250)), W = Math.ceil(W0 / S - 0.01), H = Math.ceil(H0 / S - 0.01), css = S / dpr, key = [W, H, css, rot, sw, sh].join(); if (G.L && G.L.key === key) return;
-    const dN = CAM_Z - PP.L / 2, near = H * 1.06, f = near / PP.W * dN, camY = 1.92;
-    const r = H * 0.86 - f * (camY - PP.H) / dN;
+    const dN = CAM_Z - PP.L / 2, near = H * 0.912, f = near / PP.W * dN, camY = 2.1;
+    const r = -H * 0.1;                                                          // 地平线在画面上面：球台靠上，下面留一大块给球拍
     G.L = { key, W, H, S, css, rot, sw, sh, f, camY, r, cx: W / 2, camX: G.L ? G.L.camX : 0, near };
     for (const c of [G.gl, G.ui]) { c.style.width = W * css + 'px'; c.style.height = H * css + 'px'; }
     Object.assign(G.stage.style, { width: sw + 'px', height: sh + 'px', transform: 'translate(-50%,-50%)' + (rot ? ' rotate(90deg)' : '') }); G.ui.width = W; G.ui.height = H; G.rd.setPixelRatio(1); G.rd.setSize(W, H, false);
@@ -366,12 +366,12 @@ const PingPong = (() => {
   // ---------- 界面：都画在同一张小画布上 ----------
   function panel(g, x, y, w, h, bg, hi, lo) { g.fillStyle = '#2a1c33'; g.fillRect(x + 1, y, w - 2, h); g.fillRect(x, y + 1, w, h - 2); g.fillStyle = bg; g.fillRect(x + 1, y + 1, w - 2, h - 2); g.fillStyle = hi; g.fillRect(x + 1, y + 1, w - 2, 1); g.fillStyle = lo; g.fillRect(x + 1, y + h - 3, w - 2, 2); }
   function drawScore(g) {
-    const L = G.L, y = 5, mid = Math.round(L.cx), game = G.game;
+    const L = G.L, y = 4, game = G.game;                                       // 比分在两个角上，中间留给图图
     for (const s of [0, 1]) {
-      const w = 28, x = s ? mid + 2 : mid - 2 - w, sc = game.score[s], fl = G.flip && G.flip[0] === s ? G.flip[1] / 0.32 : 0; panel(g, x, y, w, 21, s ? '#2f62b8' : '#c93b3b', s ? '#5a94ea' : '#ef6d5c', s ? '#234a8f' : '#982c38');
+      const w = 28, x = s ? L.W - 82 : 44, sc = game.score[s], fl = G.flip && G.flip[0] === s ? G.flip[1] / 0.32 : 0; panel(g, x, y, w, 21, s ? '#2f62b8' : '#c93b3b', s ? '#5a94ea' : '#ef6d5c', s ? '#234a8f' : '#982c38');
       const n = sc - (fl > 0.5 ? 1 : 0), st = String(n), tw = st.length * 11 - 1, x0 = x + ((w - tw) >> 1); for (let i = 0; i < st.length; i++) glyph(g, DIG[+st[i]], x0 + i * 11, y + 3, 2, '#fff8ec');
       g.fillStyle = 'rgba(42,28,51,.45)'; g.fillRect(x + 1, y + 10, w - 2, 1); if (fl > 0) { const h = Math.round(Math.abs(fl - 0.5) * 2 * 10); g.fillStyle = s ? '#5a94ea' : '#ef6d5c'; if (fl > 0.5) g.fillRect(x + 1, y + 10 - (10 - h), w - 2, 10 - h); else g.fillRect(x + 1, y + 11 + h, w - 2, Math.max(0, 9 - h)); }
-      const ix = s ? x + w + 4 : x - 17; if (s) g.drawImage(G.face, ix - 1, y - 2); else icon(g, 'paddle', ix + 3, y + 5);
+      if (s) g.drawImage(G.face, x + w + 2, y - 2); else icon(g, 'paddle', x - 13, y + 5);
       if (game.phase !== 'over' && game.server() === s && game.phase !== 'dead') { const bx = s ? x + w - 7 : x + 1, by = y + 18; g.fillStyle = '#4a2338'; g.fillRect(bx, by + 1, 6, 4); g.fillRect(bx + 1, by, 4, 6); g.fillStyle = '#ff9a3f'; g.fillRect(bx + 1, by + 1, 4, 4); g.fillStyle = '#fff3d8'; g.fillRect(bx + 1, by + 1, 2, 1); }
     }
   }
@@ -417,8 +417,8 @@ const PingPong = (() => {
   function tick(dt, now) {
     layout(); const g = G.game, L = G.L, T = G.T; T.dt = dt;
     if (G.slowT > 0) { G.slowT -= dt; if (G.slowT <= 0) g.slow = 1; }
-    if (G.keys.size) { const k = (a, b) => (G.keys.has(a) || G.keys.has(b) ? 1 : 0); G.aim[0] = ppClamp(G.aim[0] + (k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA')) * dt * 2.4, -1.15, 1.15); G.aim[1] = ppClamp(G.aim[1] + (k('ArrowDown', 'KeyS') - k('ArrowUp', 'KeyW')) * dt * 2.6, 0.6, 1.82); }
-    if (G.view === 'play') g.aim(G.aim[0], G.swing > 0 ? 1.0 : G.aim[1]); else g.aim(0.42, 1.62); if (G.swing > 0) G.swing -= dt;
+    if (G.keys.size) { const k = (a, b) => (G.keys.has(a) || G.keys.has(b) ? 1 : 0); G.aim[0] = ppClamp(G.aim[0] + (k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA')) * dt * 2.4, -1.15, 1.15); G.aim[1] = ppClamp(G.aim[1] + (k('ArrowDown', 'KeyS') - k('ArrowUp', 'KeyW')) * dt * 2.6, PP.FRONT, PP.BACK); }
+    if (G.view === 'play') g.aim(G.aim[0], G.swing > 0 ? Math.max(1, G.aim[1] - 0.8) : G.aim[1]); else g.aim(0.42, 1.8); if (G.swing > 0) G.swing -= dt;
     if (G.view !== 'end' || g.phase !== 'over') g.update(dt);
     L.camX += (ppClamp(g.pad.x * 0.17, -0.2, 0.2) - L.camX) * (1 - Math.exp(-dt * 5));
     let sx = 0, sy = 0; if (G.shk > 0) { sx = Math.round((Math.random() - 0.5) * G.shk * 2); sy = Math.round((Math.random() - 0.5) * G.shk * 2); G.shk -= dt * 14; }
@@ -447,7 +447,7 @@ const PingPong = (() => {
   function point(e) {
     const r = G.root.getBoundingClientRect(), L = G.L; if (!L) return; const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;
     const x = ((L.rot ? dy : dx) + L.sw / 2) / L.css, y = ((L.rot ? -dx : dy) + L.sh / 2) / L.css - (e.pointerType === 'touch' ? 22 : 0);
-    const h = L.camY - (PP.H + 0.17), d = y > L.r + 4 ? L.f * h / (y - L.r) : 99, z = ppClamp(CAM_Z - d, 0.6, 1.82); G.aim = [ppClamp((x - L.cx) * (CAM_Z - z) / L.f, -1.15, 1.15), z]; G.swing = 0;
+    const h = L.camY - (PP.H + 0.17), d = y > L.r + 4 ? L.f * h / (y - L.r) : 99, z = ppClamp(CAM_Z - d, PP.FRONT, PP.BACK); G.aim = [ppClamp((x - L.cx) * (CAM_Z - z) / L.f, -1.15, 1.15), z]; G.swing = 0;
   }
   function bind() {
     const el = G.root, on = (t, ev, f, o) => { t.addEventListener(ev, f, o); G.off.push(() => t.removeEventListener(ev, f, o)); };
@@ -476,7 +476,7 @@ const PingPong = (() => {
     const root = document.createElement('div'); root.className = 'pp-root'; (opts.parent || document.body).appendChild(root); if (opts.parent) root.style.position = 'absolute';
     const gl = document.createElement('canvas'), ui = document.createElement('canvas'), bar = document.createElement('div'), top = document.createElement('div'), left = document.createElement('div'); gl.className = 'pp-gl'; ui.className = 'pp-ui'; bar.className = 'pp-bar'; top.className = 'pp-top'; left.className = 'pp-top pp-left'; const stage = document.createElement('div'); stage.className = 'pp-stage'; stage.append(gl, ui, bar, left, top); root.append(stage);
     let rd; try { rd = new THREE.WebGLRenderer({ canvas: gl, antialias: false, alpha: false, preserveDrawingBuffer: !!opts.capture }); } catch (e) { root.remove(); return false; }
-    G = { opts, root, stage, gl, ui, bar, topbar: top, leftbar: left, rd, btns: [], parts: [], tr: [], tilt: [0, 0], keys: new Set(), off: [], aim: [0.15, 1.6], idle: 0, confetti: [], shk: 0, slowT: 0, swing: 0, view: '', T: { dt: 0, hx: 0.27, hy: 1, hz: PAD_Z, rx: 0, rz: 0, ph: 0, y: 0, steps: 0, lastStep: 0, lean: 0, leanV: 0, hair: 0, hairV: 0, sq: 1, sqV: 0, joy: 0, sad: 0, emoT: 0, emoN: 1 } };
+    G = { opts, root, stage, gl, ui, bar, topbar: top, leftbar: left, rd, btns: [], parts: [], tr: [], tilt: [0, 0], keys: new Set(), off: [], aim: [0.15, 1.8], idle: 0, confetti: [], shk: 0, slowT: 0, swing: 0, view: '', T: { dt: 0, hx: 0.27, hy: 1, hz: PAD_Z, rx: 0, rz: 0, ph: 0, y: 0, steps: 0, lastStep: 0, lean: 0, leanV: 0, hair: 0, hairV: 0, sq: 1, sqV: 0, joy: 0, sad: 0, emoT: 0, emoN: 1 } };
     Snd.init(); const me = G, img = new Image();
     img.onload = () => { if (G !== me) return; G.doll = new Doll(img); G.face = makeFace(img); buildScene(); buildUI(); bind(); G.game = new PPGame({ on: onGame }); show('menu'); if (opts.level != null) begin(opts.level); if (!opts.manual) G.raf = requestAnimationFrame(frame); if (opts.onReady) opts.onReady(); };
     img.src = PP_ASSETS.sheet; return true;

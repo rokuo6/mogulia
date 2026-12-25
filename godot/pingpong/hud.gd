@@ -126,7 +126,7 @@ func _draw_emote() -> void:
 
 func _draw_score(who: int) -> void:
 	const S := Vector2(28, 21)
-	var o := Vector2(W / 2.0 + 2 if who else W / 2.0 - 2 - S.x, 5)
+	var o := Vector2(W - 82 if who else 44, 4)                                    # 在两个角上，中间留给图图
 	var fl := _flip if _flip_who == who else 0.0
 	draw_texture(preload("art/score_blue.png") if who else preload("art/score_red.png"), o)
 	var text := str(maxi(0, game.score[who] - (1 if fl > 0.5 else 0)))            # 翻牌翻到一半才换数字
@@ -142,9 +142,9 @@ func _draw_score(who: int) -> void:
 		else:
 			_rect(o + Vector2(1, 11 + h), Vector2(S.x - 2, maxf(0, 9 - h)), c)
 	if who:
-		draw_texture(preload("art/face_tutu.png"), o + Vector2(S.x + 3, -2))
+		draw_texture(preload("art/face_tutu.png"), o + Vector2(S.x + 2, -2))
 	else:
-		draw_texture(preload("art/icon_paddle.png"), o + Vector2(-14, 5))
+		draw_texture(preload("art/icon_paddle.png"), o + Vector2(-13, 5))
 	if game.server() == who and game.phase != Core.Phase.OVER and game.phase != Core.Phase.DEAD:       # 谁发球，球就停在谁的牌子上
 		var b := o + Vector2(S.x - 7 if who else 1.0, 18)
 		_rect(b + Vector2(0, 1), Vector2(6, 4), Color("#4a2338"))

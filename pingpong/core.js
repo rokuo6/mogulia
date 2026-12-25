@@ -6,6 +6,7 @@ const PP = {
   KM: 0.28,           // 马格努斯力 0.5·ρ·A / m
   E_TABLE: 0.93, MU_TABLE: 0.25, E_FLOOR: 0.74, MU_FLOOR: 0.4,
   WALL_Z: -3.5, WALL_X: 3.4, BODY_Z: -1.78,
+  FRONT: 0.6, BACK: 2.7,   // 玩家球拍能到的最前、最后
 };
 
 // ---------- 物理 ----------
@@ -82,9 +83,9 @@ function ppPlan(p, tx, tz, T, w, margin) {
 }
 // 发球：先落自己半台、再过网。side = +1 玩家，-1 图图
 function ppServe(p, side, tx, tz, spin) {
-  let best = null;
-  for (const T of [0.3, 0.27, 0.24, 0.21, 0.18]) for (const z1 of [0.4, 0.55, 0.7, 0.85]) {
-    const f = (p.z * side - z1) / (p.z * side - tz * side), w = [-side * spin, 0, 0];
+  let best = null; const far = Math.max(1, p.z * side / 1.6);                                 // 站得远，球就飞久一点
+  for (const T0 of [0.3, 0.27, 0.24, 0.21, 0.18]) for (const z1 of [0.4, 0.55, 0.7, 0.85]) {
+    const T = T0 * far, f = (p.z * side - z1) / (p.z * side - tz * side), w = [-side * spin, 0, 0];
     const s = ppSolve(p, p.x + (tx - p.x) * f, z1 * side, T, w);
     const b = ppBall({ x: p.x, y: p.y, z: p.z, vx: s.vx, vy: s.vy, vz: s.vz, wx: w[0] });
     let n = 0, clear = -1, bad = false;
@@ -113,7 +114,7 @@ class PPGame {
   constructor({ level = 1, target = 7, rnd = Math.random, on = () => {} } = {}) {
     this.lv = PP_LEVELS[ppClamp(level, 0, 2)]; this.target = target; this.rnd = rnd; this.on = on;
     this.ball = ppBall({ y: 1.06, z: 1.5 }); this.score = [0, 0]; this.phase = 'idle'; this.t = 0; this.acc = 0;
-    this.pad = { x: 0.15, y: 0.95, z: 1.6, vx: 0, vz: 0, tx: 0.15, tz: 1.6, ty: 0.95, peak: 0 };
+    this.pad = { x: 0.15, y: 0.95, z: 1.8, vx: 0, vz: 0, tx: 0.15, tz: 1.8, ty: 0.95, peak: 0 };
     this.ai = { x: -0.2, vx: 0, plan: null, wait: 0, swing: -9, swingC: null, hop: 0, bonk: -9 };
     this.rally = 0; this.best = 0; this.last = 0; this.bounced = false; this.needOwn = false; this.path = null; this.slow = 1;
   }
@@ -132,7 +133,7 @@ class PPGame {
     b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0;
     if (this.who === 0) { b.x = p.x; b.y = PP.H + 0.3; b.z = p.z - 0.03; } else { b.x = this.ai.x + 0.24; b.y = PP.H + 0.34; b.z = -1.55; }
   }
-  aim(x, z) { this.pad.tx = ppClamp(x, -1.15, 1.15); this.pad.tz = ppClamp(z, 0.6, 1.82); }
+  aim(x, z) { this.pad.tx = ppClamp(x, -1.15, 1.15); this.pad.tz = ppClamp(z, PP.FRONT, PP.BACK); }
   serve() { if (this.phase === 'serve' && this.who === 0 && !this.toss) { this.toss = true; this.ball.vy = 1.35; this.on('toss', {}); } }
 
   // 预测：用同一套物理把球往后推
@@ -161,7 +162,7 @@ class PPGame {
     if (this.last === 1 && this.path && (this.phase === 'rally')) {
       const own = this.path.find(s => s.n > (this.needOwn ? 1 : 0) + 0 && s.z >= p.z - 0.06) || this.path.find(s => s.z >= p.z);
       if (own) {
-        p.ty = ppClamp(own.y, PP.H - 0.05, PP.H + 0.62);
+        p.ty = ppClamp(own.y, PP.H - (p.z < 1.45 ? 0.05 : 0.4), PP.H + 0.62);                // 退到台子后面可以救低球
         const d = own.x - tx; if (Math.abs(d) < 0.3) tx += ppClamp(d, -this.lv.assist, this.lv.assist);
       }
     }
@@ -178,7 +179,12 @@ class PPGame {
     if (pull) { tz = -0.38; T = 0.6; top = -70; }                                            // 往回带：搓短球，下旋
     else { tz = -ppLerp(0.62, 1.12, q) - wild * r(); T = ppLerp(0.6, high ? 0.25 : 0.33, q); top = 35 + 190 * q; }
     const side = ppClamp(-p.vx * 34, -130, 130), w = [-top, side, 0];
-    const s = ppPlan(b, tx, tz, T, w, 0.035 - 0.05 * edge * r());
+    T *= Math.max(1, b.z / 1.7);                                                                // 站得远，球就飞久一点
+    const margin = 0.035 - 0.05 * edge * r(); let s = ppPlan(b, tx, tz, T, w, margin);
+    for (let i = 0; i < 14; i++) {                                                               // 救低球：弧线要绕过台边，不能从台面底下穿上来
+      const te = (b.z - PP.L / 2) / -s.vz; if (te <= 0 || b.y + s.vy * te - 0.5 * PP.G * te * te > PP.H + PP.R + 0.03) break;
+      T *= 1.1; s = ppPlan(b, tx, tz, T, w, margin);
+    }
     this.pow = q; this.hitBy(0, s, w, { power: q, smash: q > 0.62 && high, pull });
   }
 

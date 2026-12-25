@@ -6,8 +6,8 @@ signal stepped                        # 跑动时每走一步
 const PAD_Z := -1.56                  # 球拍平时停在哪个深度
 const PPM := F / (CAM_Z - Core.BODY_Z)
 const K := PPM * 1.68 / 900.0         # 立绘 900 像素高 = 1.68 米
-const SIZE := Vector2i(114, 217)
-const FEET := Vector2i(57, 215)
+const SIZE := Vector2i(108, 206)      # 改了镜头要重跑 pingpong/tools/bake_godot.js，再照它打印的 w h ox oy 改这两行
+const FEET := Vector2i(54, 204)
 const FOOT_X := 185.0                 # 立绘里两脚中间的 x
 const REDRAW := 1.0 / 26.0            # 像素动画的帧率
 
