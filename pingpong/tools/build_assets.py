@@ -1,23 +1,21 @@
-# 把图图立绘的三层（身体 / 上臂 / 前臂）、像素调色板和音效打包成 assets.js（data URI，离线也能用）
+# 把图图立绘、像素调色板和音效打包成 assets.js（data URI，离线也能用）
 # 用法：python3 tools/build_assets.py   需要 Pillow、numpy
-import base64, io, json, os, sys
+import base64, io, json, os
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
-sys.path.insert(0, HERE); import rig
 Q = 0.6
-layers = rig.build(os.path.join(ROOT, '..', 'portraits', 'tutu.png'))
-W, H = layers[0].size; w, h = round(W * Q), round(H * Q)
-sheet = Image.new('RGBA', (w * 3, h))
+full = Image.open(os.path.join(ROOT, '..', 'portraits', 'tutu.png')).convert('RGBA')
+W, H = full.size; w, h = round(W * Q), round(H * Q)
 def shrink(im):                                  # 预乘 alpha 再缩，边缘不发黑
     a = np.asarray(im).astype(float); a[..., :3] *= a[..., 3:] / 255
     c = [np.asarray(Image.fromarray(a[..., i].astype(np.float32), 'F').resize((w, h), Image.BOX)) for i in range(4)]
     al = np.maximum(c[3], 1e-3); o = np.stack([c[0] * 255 / al, c[1] * 255 / al, c[2] * 255 / al, c[3]], -1)
     return Image.fromarray(np.clip(o, 0, 255).round().astype(np.uint8), 'RGBA')
-for i, l in enumerate(layers): sheet.paste(shrink(l), (i * w, 0))
+sheet = shrink(full)
 buf = io.BytesIO(); sheet.save(buf, 'PNG', optimize=True)
 # 调色板：缩到游戏里的大小后做 k-means
-src = Image.open(os.path.join(ROOT, '..', 'portraits', 'tutu.png')).convert('RGBA').resize((60, 151), Image.BOX)
+src = full.resize((60, 151), Image.BOX)
 px = np.asarray(src).astype(float).reshape(-1, 4); px = px[px[:, 3] > 160][:, :3]
 g = px @ [.3, .59, .11]; px = np.clip((g[:, None] + (px - g[:, None]) * 1.25 - 128) * 1.12 + 124, 0, 255)
 rng = np.random.default_rng(7); K = 26; c = [px[rng.integers(len(px))]]

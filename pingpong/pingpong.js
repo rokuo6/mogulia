@@ -3,7 +3,7 @@
 //   level 0/1/2 可不填：不填就先出现选难度的三个胡萝卜按钮。target 默认 7 分一局。
 // 依赖全局 THREE（r128）、PP_ASSETS（assets.js）、core.js。画面先画在很小的画布上，再整数倍放大，所以每个像素都一样大。
 const PingPong = (() => {
-  const CAM_Z = 5.2, PLANE = PP.BODY_Z, SRC_M = 1.68 / 900;                 // 立绘 900 像素高 = 1.68 米
+  const CAM_Z = 5.2, PLANE = PP.BODY_Z, PAD_Z = -1.56, SRC_M = 1.68 / 900;                 // 立绘 900 像素高 = 1.68 米
   const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let G = null;                                                              // 当前打开的一局（画布、场景、状态都在里面）
 
@@ -58,15 +58,13 @@ const PingPong = (() => {
     toggle() { this.muted = !this.muted; try { localStorage.setItem('mogulia-mute', this.muted ? '1' : '0'); } catch (e) { /* 忽略 */ } if (typeof Sfx !== 'undefined') Sfx.muted = this.muted; return this.muted; },
   };
 
-  // ---------- 图图：高清立绘拆成三层，每帧按姿势变形后再像素化 ----------
-  const RIG = { fx: 185, S: [271, 246], E: [292, 397], H: [320, 500], reach: 78 };       // 脚底中心、肩、肘、拳头；reach = 拳头到拍面中心
-  RIG.a1 = Math.atan2(RIG.E[1] - RIG.S[1], RIG.E[0] - RIG.S[0]); RIG.a2 = Math.atan2(RIG.H[1] - RIG.E[1], RIG.H[0] - RIG.E[0]);
-  RIG.l1 = Math.hypot(RIG.E[0] - RIG.S[0], RIG.E[1] - RIG.S[1]); RIG.l2 = Math.hypot(RIG.H[0] - RIG.E[0], RIG.H[1] - RIG.E[1]) + RIG.reach;
+  // ---------- 图图：整张立绘实时像素化，整体移动；球拍是另外一个物体 ----------
+  const FOOT_X = 185;                                                        // 立绘里两脚中间的 x
   const EXTRA = ['#ffe6d6', '#ffd2bd', '#f3b096', '#57486b', '#6d6396', '#2f86c0', '#25507e', '#48b545', '#c8405a', '#fff9ef', '#e9f3f8', '#bfe0ea'];
   class Doll {
     constructor(sheet) {
       const A = PP_ASSETS, c = mk(sheet.width, sheet.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(sheet, 0, 0);
-      this.full = [0, 1, 2].map(i => g.getImageData(i * A.w, 0, A.w, A.h).data);
+      this.full = g.getImageData(0, 0, A.w, A.h).data;
       // 5 位色查表 → 调色板；先把饱和度和对比度提一点，缩小后才不会发灰
       const pal = A.pal.concat(EXTRA).map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))); this.lut = new Uint8Array(32768 * 3);
       for (let i = 0; i < 32768; i++) {
@@ -79,8 +77,7 @@ const PingPong = (() => {
     // ppm：立绘所在深度上一米有多少像素
     resize(ppm) {
       const A = PP_ASSETS, k = this.k = ppm * SRC_M, s = this.s = 2 * k, w = this.lw = Math.ceil(A.w / A.q * s), h = this.lh = Math.ceil(900 * s), r = A.q / s;     // 缩到"输出的 2 倍"，再 2×2 取平均
-      this.lay = this.full.map(src => {
-        const out = new Float32Array(w * h * 4);
+      const src = this.full, out = new Float32Array(w * h * 4);
         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
           const x0 = x * r, x1 = Math.min(A.w, (x + 1) * r), y0 = y * r, y1 = Math.min(A.h, (y + 1) * r); let R = 0, Gn = 0, B = 0, Al = 0, n = 0;
           for (let j = y0 | 0; j < y1; j++) for (let i = x0 | 0; i < x1; i++) {
@@ -88,62 +85,34 @@ const PingPong = (() => {
             const a = src[o + 3] / 255 * wt; R += src[o] * a; Gn += src[o + 1] * a; B += src[o + 2] * a; Al += a; n += wt;
           }
           const o = (y * w + x) * 4; if (n) { out[o] = R / n; out[o + 1] = Gn / n; out[o + 2] = B / n; out[o + 3] = Al / n; }
-        }
-        return out;
-      });
-      this.w = Math.ceil(ppm * 2.3); this.h = Math.ceil(ppm * 2.1); this.ox = Math.round(this.w * 0.44); this.oy = this.h - 2;
+      }
+      this.lay = out;
+      this.w = Math.ceil(ppm * 1.1); this.h = Math.ceil(ppm * 2.1); this.ox = Math.round(this.w * 0.5); this.oy = this.h - 2;
       this.cv = mk(this.w, this.h); this.g = this.cv.getContext('2d'); this.img = this.g.createImageData(this.w, this.h); this.hit = new Uint8Array(this.w * this.h);
     }
-    // 姿势 → 画布。p: { lean, sq, sway, hair, tx, ty（拍面中心，立绘坐标）, face, blade }
+    // 姿势 → 画布。p: { lean 倾斜, sq 压扁, hair 双马尾上下甩, face 表情 }
     draw(p) {
-      const { w, h, lw, lh, s, k, ox, oy, lut, hit } = this, d = this.img.data, [body, upper, fore] = this.lay, R = RIG;
-      let dx = p.tx - R.S[0], dy = p.ty - R.S[1], D = Math.hypot(dx, dy); const m = (R.l1 + R.l2) * 0.985; if (D > m) { dx *= m / D; dy *= m / D; D = m; } D = Math.max(D, Math.abs(R.l2 - R.l1) + 6);
-      const base = Math.atan2(dy, dx), bend = Math.acos(ppClamp((R.l1 * R.l1 + D * D - R.l2 * R.l2) / (2 * R.l1 * D), -1, 1));
-      const cand = [base + bend, base - bend].map(a => ({ a, y: Math.sin(a) * R.l1 + Math.cos(a) * R.l1 * 0.35 })); const a1 = (cand[0].y > cand[1].y ? cand[0] : cand[1]).a;      // 肘朝下、朝外弯
-      const Ex = R.S[0] + Math.cos(a1) * R.l1, Ey = R.S[1] + Math.sin(a1) * R.l1, a2 = Math.atan2(R.S[1] + dy - Ey, R.S[0] + dx - Ex);
-      const c1 = Math.cos(a1 - R.a1), s1 = Math.sin(a1 - R.a1), c2 = Math.cos(a2 - R.a2), s2 = Math.sin(a2 - R.a2), ux = Math.cos(R.a2), uy = Math.sin(R.a2);
-      const inv = 1 / k, sx = 1 / Math.sqrt(p.sq); hit.fill(0);
-      this.head = [ox + k * (195 - R.fx + p.lean * 780), oy - 900 * k * p.sq];
-      const take = (L, x, y, acc) => { const i = (x * s) | 0, j = (y * s) | 0; if (i < 0 || j < 0 || i >= lw || j >= lh || x < 0 || y < 0) return; const o = (j * lw + i) * 4, a = L[o + 3]; if (a <= 0) return; const f = 1 - acc[3]; acc[0] += L[o] * f; acc[1] += L[o + 1] * f; acc[2] += L[o + 2] * f; acc[3] += a * f; };
-      const acc = [0, 0, 0, 0];
+      const { w, h, lw, lh, s, k, ox, oy, lut, hit, lay } = this, d = this.img.data, inv = 1 / k, sx = 1 / Math.sqrt(p.sq); hit.fill(0);
+      this.head = [ox + k * (195 - FOOT_X + p.lean * 780), oy - 900 * k * p.sq];
       for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) {
-        acc[0] = acc[1] = acc[2] = acc[3] = 0; let r = 0, g = 0, b = 0, al = 0, solid = -1, arm = 0;
-        for (let q = 0; q < 4; q++) {
-          const v = (oy - (Y + 0.25 + (q >> 1) * 0.5)) * inv / p.sq; let u = (X + 0.25 + (q & 1) * 0.5 - ox) * inv / sx; u -= p.lean * v;
-          const bx = R.fx + u, by = 900 - v; acc[0] = acc[1] = acc[2] = acc[3] = 0;
-          const ax = bx - R.S[0], ay = by - R.S[1];
-          if (ax * ax + ay * ay < 160000) {
-            const px = R.S[0] + ax * c1 + ay * s1, py = R.S[1] - ax * s1 + ay * c1, fx = bx - Ex, fy = by - Ey, gx = R.E[0] + fx * c2 + fy * s2, gy = R.E[1] - fx * s2 + fy * c2;
-            take(upper, px, py, acc); if (acc[3] < 0.99) take(fore, gx, gy, acc);
-            if (acc[3] < 0.99) {                                                    // 球拍：拳头里伸出来
-              const hx = gx - R.H[0], hy = gy - R.H[1], t = hx * ux + hy * uy, n = -hx * uy + hy * ux, bt = t - R.reach, br = Math.hypot(bt, n * 1.06); let c = null;
-              if (br < 55) c = br > 48 ? [58, 38, 66] : (bt < -30 ? [216, 160, 98] : (bt + n < -26 ? [88, 158, 240] : bt - n > 40 ? [38, 84, 168] : [56, 122, 222])); else if (t > -26 && t < 34 && Math.abs(n) < 9) c = Math.abs(n) > 6 ? [122, 76, 52] : [206, 148, 90];
-              if (c) { const f = 1 - acc[3]; acc[0] += c[0] * f; acc[1] += c[1] * f; acc[2] += c[2] * f; acc[3] = 1; solid = Math.max(solid, 0); if (q === 0 || solid < 1) solid = br < 55 || t > 20 ? 1 : 0; }
-            }
-          }
-          arm += acc[3];
-          if (acc[3] < 0.99) {
-            let qx = bx, qy = by;
-            if (by > 345) { const t = Math.min(1, (by - 345) / 250); if (by < 610) qx -= p.sway * t * t; else qx -= p.step * Math.min(1, (by - 610) / 60) * (bx < 185 ? 1 : -1); }                            // 裙摆
-            if (by < 184) { const e = Math.abs(bx - 196) - 62; if (e > 0) { qy -= p.hair * Math.min(1.3, e / 60); qx -= p.sway * 0.25 * Math.min(1.3, e / 60); } else if (by < 24) qx -= p.sway * 0.3; }  // 双马尾
-            take(body, qx, qy, acc);
-          }
-          r += acc[0]; g += acc[1]; b += acc[2]; al += acc[3];
+        let r = 0, g = 0, b = 0, al = 0;
+        for (let q = 0; q < 4; q++) {                                              // 一个像素取 2×2 个点平均
+          const v = (oy - (Y + 0.25 + (q >> 1) * 0.5)) * inv / p.sq, x = FOOT_X + (X + 0.25 + (q & 1) * 0.5 - ox) * inv / sx - p.lean * v; let y = 900 - v;
+          if (y < 184) { const e = Math.abs(x - 196) - 62; if (e > 0) y -= p.hair * Math.min(1.3, e / 60); }            // 只有双马尾会甩
+          if (x < 0 || y < 0) continue; const i = (x * s) | 0, j = (y * s) | 0; if (i >= lw || j >= lh) continue;
+          const o = (j * lw + i) * 4; r += lay[o]; g += lay[o + 1]; b += lay[o + 2]; al += lay[o + 3];
         }
-        const o = (Y * w + X) * 4;
-        if (al < 2) { d[o + 3] = 0; continue; }
-        r /= al; g /= al; b /= al; hit[Y * w + X] = arm > al * 0.5 ? 2 : 1; d[o + 3] = 255;
-        if (solid === 1) { d[o] = r; d[o + 1] = g; d[o + 2] = b; } else { const i = ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)) * 3; d[o] = lut[i]; d[o + 1] = lut[i + 1]; d[o + 2] = lut[i + 2]; }
+        if (al < 2) { d[(Y * w + X) * 4 + 3] = 0; continue; }
+        const o = (Y * w + X) * 4, i = (((r / al) >> 3) << 10 | ((g / al) >> 3) << 5 | ((b / al) >> 3)) * 3; hit[Y * w + X] = 1; d[o] = lut[i]; d[o + 1] = lut[i + 1]; d[o + 2] = lut[i + 2]; d[o + 3] = 255;
       }
       const set = (x, y, c) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const o = (y * w + x) * 4; d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255; };
-      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (hit[i] === 1 && (hit[i - 1] === 2 || hit[i + 1] === 2 || hit[i - w] === 2 || hit[i + w] === 2)) set(x, y, d[i * 4] + d[i * 4 + 1] < 330 ? OUT : LINE); }
       this.drawFace(p, sx, set);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!hit[y * w + x] && ((x && hit[y * w + x - 1]) || (x < w - 1 && hit[y * w + x + 1]) || (y && hit[(y - 1) * w + x]) || (y < h - 1 && hit[(y + 1) * w + x]))) set(x, y, OUT);
       this.g.putImageData(this.img, 0, 0);
     }
     // 五官缩小后会糊，直接按像素点上去。位置跟着头走
     drawFace(p, sx, set) {
-      const { k, ox, oy } = this, at = (x, y) => { const v = 900 - y; return [Math.round(ox + k * sx * (x - RIG.fx + p.lean * v) - 0.5), Math.round(oy - v * k * p.sq - 0.5)]; };
+      const { k, ox, oy } = this, at = (x, y) => { const v = 900 - y; return [Math.round(ox + k * sx * (x - FOOT_X + p.lean * v) - 0.5), Math.round(oy - v * k * p.sq - 0.5)]; };
       const n = k > 0.175 ? 1 : 0, L = at(163, 126), E = at(215, 125), M = at(186, 158), f = p.face, ew = 3 + n, eh = 4 + n;
       for (const [e, side] of [[L, -1], [E, 1]]) {
         const x0 = e[0] - 1 - (side > 0 ? n : 0), y0 = e[1] - 2 - n;
@@ -165,7 +134,7 @@ const PingPong = (() => {
       else { set(M[0], M[1] - 1, MOUTH); set(M[0] + 1, M[1] - 1, MOUTH); }
     }
   }
-  const OUT = [52, 32, 62], LINE = [128, 104, 150], SKIN = [255, 230, 214], LASH = [62, 44, 72], EYEW = [255, 252, 246], EYE1 = [58, 146, 204], EYE2 = [37, 80, 126], EYE3 = [126, 206, 232], BLUSH = [255, 186, 166], MOUTH = [176, 92, 96], MOUTH2 = [232, 104, 104], CLIP = [[232, 78, 28], [255, 150, 48], [70, 170, 70]];
+  const OUT = [52, 32, 62], SKIN = [255, 230, 214], LASH = [62, 44, 72], EYEW = [255, 252, 246], EYE1 = [58, 146, 204], EYE2 = [37, 80, 126], EYE3 = [126, 206, 232], BLUSH = [255, 186, 166], MOUTH = [176, 92, 96], MOUTH2 = [232, 104, 104], CLIP = [[232, 78, 28], [255, 150, 48], [70, 170, 70]];
 
   // ---------- 背景：晚上的美术室（在对应深度上 1:1 画像素，不缩放） ----------
   const BAY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -259,6 +228,13 @@ const PingPong = (() => {
   const flat = (col) => new THREE.MeshBasicMaterial({ color: col });
   function box(p, x, y, z, w, h, d, top, front, sideC) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [sideC, sideC, top, front, front, front].map(flat)); m.position.set(x, y, z); p.add(m); return m; }
 
+  function makePaddle(s, [face, side, shine]) {
+    const p = new THREE.Group(), disc = (r, h, a, b, z) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 22), [flat(b), flat(a), flat(a)]); m.rotation.x = Math.PI / 2; m.position.z = z; p.add(m); };
+    disc(0.099, 0.006, '#2f1c36', '#2f1c36', -0.012); disc(0.09, 0.02, '#d8a062', '#a86f48', 0); disc(0.082, 0.012, face, side, 0.009);
+    const hi = new THREE.Mesh(new THREE.CircleGeometry(0.03, 10), flat(shine)); hi.position.set(-0.03, 0.03, 0.0165); hi.scale.set(1.2, 0.7, 1); hi.rotation.z = 0.7; p.add(hi);
+    const hd = (w, h, d, y, z, col) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [flat('#8a5640'), flat('#8a5640'), flat(col), flat(col), flat(col), flat(col)]); m.position.set(0, y, z); p.add(m); }; hd(0.05, 0.13, 0.012, -0.13, -0.014, '#2f1c36'); hd(0.032, 0.12, 0.026, -0.125, 0.004, '#c98d55'); hd(0.033, 0.02, 0.028, -0.175, 0.004, '#8a5640');
+    p.scale.setScalar(1.12); s.add(p); return p;
+  }
   function buildScene() {
     const s = G.scene = new THREE.Scene(); s.background = new THREE.Color('#38294f');
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(16, 10), shader(`void main(){
@@ -288,12 +264,7 @@ const PingPong = (() => {
     const sh = () => { const m = new THREE.Mesh(new THREE.CircleGeometry(1, 14), new THREE.MeshBasicMaterial({ color: '#12233f', transparent: true, opacity: 0.55, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.renderOrder = 2; s.add(m); return m; };
     G.shBall = sh(); G.shTutu = sh(); G.shTutu.material.color.set('#2c1c3c'); G.shTutu.position.set(0, 0.006, PLANE); G.shTutu.scale.set(0.36, 0.16, 1);
     G.tutu = new Sprite(s); G.ballS = new Sprite(s, 4); G.trail = []; for (let i = 0; i < 9; i++) { const t = new Sprite(s, 3); t.m.material.alphaTest = 0; t.set(G.dot || (G.dot = (() => { const c = mk(1, 1), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 1, 1); return c; })())); G.trail.push(t); }
-    // 玩家的球拍
-    const p = G.padM = new THREE.Group(), disc = (r, h, col, y, sc = 1) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 22), [flat(col[1]), flat(col[0]), flat(col[0])]); m.rotation.x = Math.PI / 2; m.position.z = y; m.scale.z = sc; p.add(m); return m; };
-    disc(0.099, 0.006, ['#2f1c36', '#2f1c36'], -0.012); disc(0.09, 0.02, ['#d8a062', '#a86f48'], 0); G.rub = disc(0.082, 0.012, ['#df463e', '#9c2a38'], 0.009);
-    const hi = new THREE.Mesh(new THREE.CircleGeometry(0.03, 10), flat('#f47a68')); hi.position.set(-0.03, 0.03, 0.0165); hi.scale.set(1.2, 0.7, 1); hi.rotation.z = 0.7; p.add(hi);
-    const hd = (w, h, d, y, z, col) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [flat('#8a5640'), flat('#8a5640'), flat(col), flat(col), flat(col), flat(col)]); m.position.set(0, y, z); p.add(m); }; hd(0.05, 0.13, 0.012, -0.13, -0.014, '#2f1c36'); hd(0.032, 0.12, 0.026, -0.125, 0.004, '#c98d55'); hd(0.033, 0.02, 0.028, -0.175, 0.004, '#8a5640');
-    p.scale.setScalar(1.12); s.add(p);
+    G.padM = makePaddle(s, ['#df463e', '#9c2a38', '#f47a68']); G.padT = makePaddle(s, ['#3a78dc', '#234f9e', '#7db4f6']);
     G.cam = new THREE.PerspectiveCamera(); G.cam.matrixAutoUpdate = true;
   }
 
@@ -326,25 +297,24 @@ const PingPong = (() => {
 
   // ---------- 图图的动作 ----------
   function poseTutu(now) {
-    const g = G.game, a = g.ai, T = G.T, dt = T.dt, tx = (wx) => RIG.fx + (wx - a.x) / SRC_M, ty = (wy) => 900 - wy / SRC_M;
-    const onPlane = (c) => { const k = (CAM_Z - PLANE) / (CAM_Z - c.z), L = G.L; return [L.camX + (c.x - L.camX) * k, L.camY + (c.y - L.camY) * k]; };          // 球更靠前：投到立绘这一层上，手才对得准
-    let hx = a.x + 0.36, hy = 1.0 + Math.sin(now * 2.6) * 0.012, sp = 9, face = 'calm';
-    const since = g.t - a.swing;
-    if (g.phase === 'serve' && g.who === 1) { const [x, y] = onPlane(g.ball); hx = x + (g.toss ? 0.1 : 0.16); hy = y - (g.toss ? 0.06 : 0.2); sp = 12; }
-    else if (a.plan) { const c = a.plan, left = c.t - g.t, [x, y] = onPlane(c), sm = c.smash ? 1 : 0; if (left > 0.13) { hx = Math.max(x, a.x + 0.05) + 0.13 + sm * 0.05; hy = y - 0.05 + sm * 0.3; sp = 11; } else { hx = x; hy = y; sp = 34; } face = c.smash ? 'fire' : 'calm'; }
-    if (since < 0.3 && a.swingC) { const [x, y] = onPlane(a.swingC), k = ppClamp(since / 0.13, 0, 1), dn = T.smash ? -0.3 : 0.2; hx = x - 0.3 * k; hy = y + dn * k; sp = 40; if (T.smash) face = 'fire'; }
-    let hop = 0; if (T.joy > 0) { T.joy -= dt; face = 'happy'; hop = Math.abs(Math.sin(T.joy * 9)) * 0.09; hx = a.x + 0.3; hy = 1.5; }
-    if (T.sad > 0) { T.sad -= dt; hx = a.x + 0.26; hy = 0.72; face = T.sad > 0.9 ? 'blink' : 'calm'; }
+    const g = G.game, a = g.ai, T = G.T, dt = T.dt, since = g.t - a.swing; let hx = a.x + 0.47, hy = 1.04 + Math.sin(now * 2.6) * 0.012, hz = PAD_Z, sp = 9, face = 'calm';      // (hx,hy,hz) = 她的球拍要去的地方
+    if (g.phase === 'serve' && g.who === 1) { const b = g.ball; hx = b.x + (g.toss ? 0.03 : 0.1); hy = b.y - (g.toss ? 0.05 : 0.16); sp = 12; }
+    else if (a.plan) { const c = a.plan, left = c.t - g.t, sm = c.smash ? 1 : 0; hz = c.z - 0.02; if (left > 0.13) { hx = c.x + 0.1; hy = c.y - 0.03 + sm * 0.26; hz -= 0.12; sp = 11; } else { hx = c.x; hy = c.y; sp = 34; } face = sm ? 'fire' : 'calm'; }
+    if (since < 0.3 && a.swingC) { const c = a.swingC, k = ppClamp(since / 0.13, 0, 1); hx = c.x - 0.2 * k; hy = c.y + (T.smash ? -0.24 : 0.14) * k; hz = c.z + 0.16 * k; sp = 40; if (T.smash) face = 'fire'; }
+    if (g.phase === 'serve') T.joy = T.sad = 0;
+    let hop = 0; if (T.joy > 0) { T.joy -= dt; face = 'happy'; hop = Math.abs(Math.sin(T.joy * 9)) * 0.09; hx = a.x + 0.47; hy = 1.3 + Math.abs(Math.sin(T.joy * 9 - 0.5)) * 0.14; hz = PAD_Z; }
+    if (T.sad > 0) { T.sad -= dt; hx = a.x + 0.46; hy = 0.9; hz = PAD_Z; face = T.sad > 0.9 ? 'blink' : 'calm'; }
     if (g.t - a.bonk < 0.7) face = 'ouch';
     if (face === 'calm' && now % 3.7 < 0.13) face = 'blink';
-    const k = 1 - Math.exp(-dt * sp); T.hx += (hx - a.x - T.hx) * k; T.hy += (hy - T.hy) * k;
+    const k = 1 - Math.exp(-dt * sp); const ox = T.hx, oz = T.hz; T.hx += (hx - T.hx) * k; T.hy += (hy - T.hy) * k; T.hz += (hz - T.hz) * k;
+    { const q = 1 - Math.exp(-dt * 16), vx = (T.hx - ox) / dt, vz = (T.hz - oz) / dt; T.rz += (ppClamp(-vx * 0.16, -0.8, 0.8) - T.rz) * q; T.rx += (ppClamp(vz * 0.18, -0.3, 0.7) - T.rx) * q; G.padT.position.set(T.hx, T.hy, T.hz); G.padT.rotation.set(0.12 + T.rx, T.rz * 0.5, T.rz - 0.28); }
     const run = Math.min(1, Math.abs(a.vx) / 0.9); T.ph += dt * (6 + run * 14) * (run > 0.12 ? 1 : 0); const bob = run > 0.12 ? Math.abs(Math.sin(T.ph)) * 0.028 : 0;
     const spring = (o, v, want, st, dm) => { T[v] += ((want - T[o]) * st - T[v] * dm) * dt; T[o] += T[v] * dt; };
-    spring('lean', 'leanV', ppClamp(a.vx * 0.05, -0.1, 0.1) + (since < 0.25 ? -0.04 : 0), 160, 17); spring('sway', 'swayV', a.vx * -26, 90, 7); spring('hair', 'hairV', (hop + bob) * -260 - Math.abs(a.vx) * 9, 130, 8);
+    spring('lean', 'leanV', ppClamp(a.vx * 0.05, -0.1, 0.1) + (since < 0.25 ? -0.04 : 0), 160, 17); spring('hair', 'hairV', (hop + bob) * -260 - Math.abs(a.vx) * 9, 130, 8);
     const bk = ppClamp(1 - (g.t - a.bonk) / 0.25, 0, 1); spring('sq', 'sqV', 1 - bk * 0.08, 300, 16);
     T.y = hop + bob; T.steps = run > 0.12 ? Math.floor(T.ph / Math.PI) : T.steps; if (T.steps !== T.lastStep) { T.lastStep = T.steps; Snd.any('floor', 0.07, 0.8, a.x * 0.4); }
     G.dollT -= dt; if (G.dollT > 0) return; G.dollT = 1 / 26;
-    G.doll.draw({ lean: T.lean, sq: ppClamp(T.sq, 0.88, 1.06), sway: ppClamp(T.sway, -46, 46), hair: ppClamp(T.hair, -34, 26), step: run > 0.12 ? Math.sin(T.ph) * 9 : 0, tx: tx(a.x + T.hx), ty: ty(T.hy), face });
+    G.doll.draw({ lean: T.lean, sq: ppClamp(T.sq, 0.88, 1.06), hair: ppClamp(T.hair, -34, 26), face });
     G.tutu.m.material.map.needsUpdate = true;
   }
   function emote(name, sec = 1.2) { G.T.emo = name; G.T.emoT = G.T.emoN = sec; Snd.play('pop', 0.35, name === 'anger' ? 0.7 : 1); }
@@ -499,7 +469,7 @@ const PingPong = (() => {
     const root = document.createElement('div'); root.className = 'pp-root'; (opts.parent || document.body).appendChild(root); if (opts.parent) root.style.position = 'absolute';
     const gl = document.createElement('canvas'), ui = document.createElement('canvas'), bar = document.createElement('div'), top = document.createElement('div'), left = document.createElement('div'); gl.className = 'pp-gl'; ui.className = 'pp-ui'; bar.className = 'pp-bar'; top.className = 'pp-top'; left.className = 'pp-top pp-left'; root.append(gl, ui, bar, left, top);
     let rd; try { rd = new THREE.WebGLRenderer({ canvas: gl, antialias: false, alpha: false, preserveDrawingBuffer: !!opts.capture }); } catch (e) { root.remove(); return false; }
-    G = { opts, root, gl, ui, bar, topbar: top, leftbar: left, rd, btns: [], parts: [], tr: [], tilt: [0, 0], keys: new Set(), off: [], aim: [0.15, 1.6], idle: 0, confetti: [], shk: 0, slowT: 0, swing: 0, view: '', T: { dt: 0, hx: 0.36, hy: 1, ph: 0, y: 0, steps: 0, lastStep: 0, lean: 0, leanV: 0, sway: 0, swayV: 0, hair: 0, hairV: 0, sq: 1, sqV: 0, joy: 0, sad: 0, emoT: 0, emoN: 1 } };
+    G = { opts, root, gl, ui, bar, topbar: top, leftbar: left, rd, btns: [], parts: [], tr: [], tilt: [0, 0], keys: new Set(), off: [], aim: [0.15, 1.6], idle: 0, confetti: [], shk: 0, slowT: 0, swing: 0, view: '', T: { dt: 0, hx: 0.27, hy: 1, hz: PAD_Z, rx: 0, rz: 0, ph: 0, y: 0, steps: 0, lastStep: 0, lean: 0, leanV: 0, hair: 0, hairV: 0, sq: 1, sqV: 0, joy: 0, sad: 0, emoT: 0, emoN: 1 } };
     Snd.init(); const me = G, img = new Image();
     img.onload = () => { if (G !== me) return; G.doll = new Doll(img); G.face = makeFace(img); buildScene(); buildUI(); bind(); G.game = new PPGame({ on: onGame }); show('menu'); if (opts.level != null) begin(opts.level); if (!opts.manual) G.raf = requestAnimationFrame(frame); if (opts.onReady) opts.onReady(); };
     img.src = PP_ASSETS.sheet; return true;
