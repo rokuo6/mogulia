@@ -107,6 +107,7 @@ const PP_LEVELS = [
   { speed: 0.8, move: 1.25, react: 0.23, miss: 0.07, err: 0.08, T: 0.57, smash: 0.2, place: 0.3, side: 30, assist: 0.05 },
   { speed: 0.88, move: 1.7, react: 0.15, miss: 0.028, err: 0.06, T: 0.52, smash: 0.4, place: 0.5, side: 70, assist: 0.035 },
 ];
+const PP_HELP = [0, 0.15, 0.32, 9];            // 自动对准 0～3 档，最多帮玩家把球拍往球那边挪多远；3 是全自动，玩家只管挥
 const ppClamp = (v, a, b) => (v < a ? a : v > b ? b : v), ppLerp = (a, b, t) => a + (b - a) * t;
 
 // ---------- 一局比赛 ----------
@@ -114,7 +115,7 @@ class PPGame {
   constructor({ level = 1, target = 7, rnd = Math.random, on = () => {} } = {}) {
     this.lv = PP_LEVELS[ppClamp(level, 0, 2)]; this.target = target; this.rnd = rnd; this.on = on;
     this.ball = ppBall({ y: 1.06, z: 1.5 }); this.score = [0, 0]; this.phase = 'idle'; this.t = 0; this.acc = 0;
-    this.pad = { x: 0.15, y: 0.95, z: 1.8, vx: 0, vz: 0, tx: 0.15, tz: 1.8, ty: 0.95, peak: 0 };
+    this.pad = { x: 0.15, y: 0.95, z: 1.8, vx: 0, vz: 0, tx: 0.15, tz: 1.8, ty: 0.95, peak: 0, hx: 0.15, hz: 1.8, hvx: 0, hvz: 0 }; this.help = 0; this.grip = 0; this.shift = [0, 0];
     this.ai = { x: -0.2, vx: 0, plan: null, wait: 0, swing: -9, swingC: null, hop: 0, bonk: -9 };
     this.rally = 0; this.best = 0; this.last = 0; this.bounced = false; this.needOwn = false; this.path = null; this.slow = 1;
   }
@@ -156,29 +157,43 @@ class PPGame {
 
   // ---------- 玩家的球拍 ----------
   movePad(dt) {
-    const p = this.pad, ox = p.x, oz = p.z, k = 1 - Math.exp(-dt * 26);
-    let tx = p.tx; const tz = this.phase === 'serve' && this.who === 0 ? Math.max(1.42, p.tz) : p.tz;
-    p.ty = PP.H + 0.17;
-    if (this.last === 1 && this.path && (this.phase === 'rally')) {
-      const own = this.path.find(s => s.n > (this.needOwn ? 1 : 0) + 0 && s.z >= p.z - 0.06) || this.path.find(s => s.z >= p.z);
-      if (own) {
-        p.ty = ppClamp(own.y, PP.H - (p.z < 1.45 ? 0.05 : 0.4), PP.H + 0.62);                // 退到台子后面可以救低球
-        const d = own.x - tx; if (Math.abs(d) < 0.3) tx += ppClamp(d, -this.lv.assist, this.lv.assist);
-      }
-    }
-    const mx = 11 * dt; p.x += ppClamp((tx - p.x) * k, -mx, mx); p.z += ppClamp((tz - p.z) * k, -mx, mx); p.y += (p.ty - p.y) * (1 - Math.exp(-dt * 14));
-    const f = Math.min(1, dt * 30); p.vx += ((p.x - ox) / dt - p.vx) * f; p.vz += ((p.z - oz) / dt - p.vz) * f;
-    p.peak = Math.max(p.peak * Math.exp(-dt * 9), -p.vz); p.ox = ox; p.oz = oz;
+    const p = this.pad, ox = p.x, oz = p.z, hx = p.hx, hz = p.hz, k = 1 - Math.exp(-dt * 26), mx = 11 * dt, go = (d) => ppClamp(d * k, -mx, mx);
+    let x = p.tx, z = this.phase === 'serve' && this.who === 0 ? Math.max(1.42, p.tz) : p.tz;
+    p.hx += go(x - p.hx); p.hz += go(z - p.hz);                                                  // 玩家自己的手，力度和方向只看它，不算自动对准挪的
+    const land = this.landing(); p.ty = PP.H + 0.17; if (land >= 0) this.follow(x, z, land);
+    this.grip = land >= 0 ? Math.min(1, this.grip + dt * 5) : Math.max(0, this.grip - dt * 5);       // 慢慢靠过去，打完再慢慢还给手
+    const g = this.grip * this.grip * (3 - 2 * this.grip); x += this.shift[0] * g; z += this.shift[1] * g;
+    p.x += go(x - p.x); p.z += go(z - p.z); p.y += (p.ty - p.y) * k;
+    const f = Math.min(1, dt * 30); p.vx += ((p.x - ox) / dt - p.vx) * f; p.vz += ((p.z - oz) / dt - p.vz) * f; p.hvx += ((p.hx - hx) / dt - p.hvx) * f; p.hvz += ((p.hz - hz) / dt - p.hvz) * f;
+    p.peak = Math.max(p.peak * Math.exp(-dt * (this.help ? 4 : 9)), -p.hvz); p.ox = ox; p.oz = oz;    // 有辅助时，推早了的那一下多留一会儿
   }
+  // 球过来时，它落在玩家这半台是轨迹里的第几个点；不会落进来就是 -1
+  landing() {
+    if (this.last !== 1 || this.phase !== 'rally' || !this.path) return -1;
+    const need = this.wasServe ? 2 : 1, i = this.path.findIndex(s => s.n >= need); return i >= 0 && this.path[i].z > 0 ? i : -1;
+  }
+  // 高度自动跟着球走；左右和前后按 help 的档位帮忙
+  follow(x, z, land) {
+    const P = this.path, p = this.pad, a = P[land]; let own = land, end = land;
+    while (end + 1 < P.length && P[end + 1].n === a.n && P[end + 1].y > PP.H - 0.35) end++;       // 落台以后，到落第二次或者掉太低之前都能打
+    while (own < end && P[own].z < p.z - 0.06) own++;
+    p.ty = ppClamp(P[own].y, PP.H - (p.z < 1.45 ? 0.05 : 0.4), PP.H + 0.62);                      // 退到台子后面可以救低球
+    const d = P[own].x - x, as = this.lv.assist, h = PP_HELP[this.help];
+    if (!this.help) { this.shift = [Math.abs(d) < 0.3 ? ppClamp(d, -as, as) : 0, 0]; return; }
+    const off = this.help === 3 ? 0 : ppClamp(d * 0.3, -0.06, 0.06), back = a.z + 0.2;             // 留一点偏差，还能靠拍子的左右控制方向
+    this.shift = [ppClamp(d - off, -h, h), ppClamp(z, this.bounced && p.peak > 1 ? 0 : back, Math.max(back, P[end].z - 0.05)) - z];      // 别站在落点前面；落台以后玩家在挥拍，才放它冲出去
+  }
+  // 暂停回来：球已经飞起来的话这一分重打，免得一回来就漏球
+  redo() { if (this.phase === 'rally' || (this.phase === 'serve' && this.toss)) { this.wasServe = false; this.next(); } }
   playerHit(px, d) {
-    const b = this.ball, p = this.pad, off = b.x - px, r = this.rnd, pull = p.vz > 1.1 && p.peak < 1;
-    const q = 1 - Math.exp(-p.peak / 3.6), wild = ppClamp((p.peak - 8) / 5, 0, 0.5), high = b.y > PP.H + 0.27, edge = Math.max(0, d / 0.16 - 0.75) * 4;
-    let tx = off * 2.4 + p.vx * 0.2 + b.x * 0.2 + (r() - 0.5) * 0.25 * edge;
+    const b = this.ball, p = this.pad, off = b.x - px, r = this.rnd, pull = p.hvz > 1.1 && p.peak < 1;
+    const q = 1 - Math.exp(-p.peak / 3.6), wild = ppClamp((p.peak - 8) / 5, 0, 0.5) * (1 - Math.min(this.help, 2) * 0.5), high = b.y > PP.H + 0.27, edge = Math.max(0, d / 0.16 - 0.75) * 4;
+    let tx = (this.help === 3 ? p.hx * 0.5 : off * 2.4 + b.x * 0.2) + p.hvx * 0.2 + (r() - 0.5) * 0.25 * edge;
     const a = Math.abs(tx); if (a > 0.55) tx = Math.sign(tx) * Math.min(0.95, 0.55 + (a - 0.55) * 0.4);
     let tz, T, top;
     if (pull) { tz = -0.38; T = 0.6; top = -70; }                                            // 往回带：搓短球，下旋
     else { tz = -ppLerp(0.62, 1.12, q) - wild * r(); T = ppLerp(0.6, high ? 0.25 : 0.33, q); top = 35 + 190 * q; }
-    const side = ppClamp(-p.vx * 34, -130, 130), w = [-top, side, 0];
+    const side = ppClamp(-p.hvx * 34, -130, 130), w = [-top, side, 0];
     T *= Math.max(1, b.z / 1.7);                                                                // 站得远，球就飞久一点
     const margin = 0.035 - 0.05 * edge * r(); let s = ppPlan(b, tx, tz, T, w, margin);
     for (let i = 0; i < 14; i++) {                                                               // 救低球：弧线要绕过台边，不能从台面底下穿上来
@@ -251,7 +266,7 @@ class PPGame {
       b.vy -= PP.G * dt; b.y += b.vy * dt; if (this.who === 0) { b.x = p.x; b.z = p.z - 0.03; } else b.x = a.x + 0.24;
       if (b.vy < 0 && b.y <= PP.H + (this.who ? 0.34 : 0.3)) {
         let s;
-        if (this.who === 0) { const q = 1 - Math.exp(-this.pad.peak / 3); s = ppServe(b, 1, ppClamp(b.x * -0.2 + p.vx * 0.22, -0.55, 0.55), -ppLerp(0.7, 1.12, q), 20 + 60 * q); }
+        if (this.who === 0) { const q = 1 - Math.exp(-this.pad.peak / 3); s = ppServe(b, 1, ppClamp(b.x * -0.2 + p.hvx * 0.22, -0.55, 0.55), -ppLerp(0.7, 1.12, q), 20 + 60 * q); }
         else s = ppServe(b, -1, (this.rnd() * 2 - 1) * 0.5, 0.75 + this.rnd() * 0.35, 20 + this.rnd() * 50);
         this.wasServe = true; this.pow = 0; if (this.who) { a.swing = this.t; a.swingC = { x: b.x, y: b.y, z: b.z }; }
         this.hitBy(this.who, s, s.w, { serve: true, power: 0.3 });
@@ -281,7 +296,7 @@ class PPGame {
     const p = this.pad, dt = real * this.lv.speed * this.slow;
     if (this.phase === 'serve' && !this.toss) {
       if (this.who === 1) { this.wait -= dt; if (this.wait <= 0) { this.toss = true; this.ball.vy = 1.5; } }
-      else { if (p.vz > -0.4) this.armed = true; if (this.armed && p.peak > 1.7) this.serve(); }                  // 往前一挥就发球
+      else { if (p.hvz > -0.4) this.armed = true; if (this.armed && p.peak > 1.7) this.serve(); }                  // 往前一挥就发球
     }
     if (this.phase === 'rally' && this.last === 0 && !this.ai.plan && this.ai.wait > 0) { this.ai.wait -= dt; if (this.ai.wait <= 0) this.planAI(); }
     this.moveAI(dt);

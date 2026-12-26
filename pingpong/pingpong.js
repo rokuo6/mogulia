@@ -1,6 +1,7 @@
 // 乒乓球小游戏的画面、声音和操作。规则和物理在 core.js。
 // 用法：PingPong.open({ level, target, onEnd({win, score, best}), onClose() })，PingPong.close()
 //   level 0/1/2 可不填：不填就先出现选难度的三个胡萝卜按钮。target 默认 7 分一局。
+//   右上角的齿轮是操作设置（自动对准、鼠标灵敏度），会存在这台设备上；打球时打开就是暂停，Esc 也能开关。
 //   parent 可填一个元素（比如 gal 的画面容器），不填就铺满整页。画面固定横屏 16:9。
 // 也可以用 iframe：index.html?embed=1&level=1&target=7，打完会 postMessage 给外层 { type:'pingpong-end', win, score, best, level }，点 × 是 { type:'pingpong-close' }。
 // 依赖全局 THREE（r128）、PP_ASSETS（assets.js）、core.js。画面先画在很小的画布上，再整数倍放大，所以每个像素都一样大。
@@ -9,6 +10,14 @@ const PingPong = (() => {
   const CAM_Z = 6.2, PLANE = PP.BODY_Z, PAD_Z = -1.56, SRC_M = 1.68 / 900;                 // 立绘 900 像素高 = 1.68 米
   const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let G = null;                                                              // 当前打开的一局（画布、场景、状态都在里面）
+
+  // ---------- 操作设置：存在这台设备上 ----------
+  // help 鼠标 / 键盘的自动对准 0～3；touch 手指的（手指能直接按到球，默认不帮）；speed 灵敏度 0～4，中间那档是默认
+  const SPEED = [0.7, 1, 1.35, 1.8, 2.4], ROWS = [['magnet', 3], ['mouse', 4]], PREF = { help: 2, touch: 0, speed: 2 };
+  try { const s = JSON.parse(localStorage.getItem('pp-prefs')); for (const [k, m] of [['help', 3], ['touch', 3], ['speed', 4]]) if (s && Number.isInteger(s[k])) PREF[k] = ppClamp(s[k], 0, m); } catch (e) { /* 不让存就用默认 */ }
+  const prefKey = (row) => (row ? 'speed' : G.touch ? 'touch' : 'help');
+  function setPref(row, d) { const k = prefKey(row); PREF[k] = ppClamp(PREF[k] + d, 0, ROWS[row][1]); try { localStorage.setItem('pp-prefs', JSON.stringify(PREF)); } catch (e) { /* 同上 */ } G.btns.forEach(b => b.paint()); }
+  function setting(on) { if (G.set === on) return; G.set = on; G.keys.clear(); if (!on && G.view === 'play') G.game.redo(); refresh(); G.btns.forEach(b => b.paint()); }      // 打球时打开就是暂停
 
   // ---------- 小图标（一个字符一个像素） ----------
   const COL = { k: '#2a1c33', w: '#fff8ec', o: '#ff8a34', O: '#d9602a', g: '#5fbf4a', G: '#3b8a3c', r: '#e2483f', R: '#a92c3a', b: '#3f86e8', B: '#2a56a8', y: '#ffd75a', t: '#c98d55', s: '#ffe3d0', S: '#f0b79c', c: '#8fd6f0', p: '#ff9bb5' };
@@ -26,6 +35,12 @@ const PingPong = (() => {
     anger: ['..r.r..', '..r.r..', 'rr...rr', '.......', 'rr...rr', '..r.r..', '..r.r..'],
     sweat: ['...b...', '..bcb..', '..bcb..', '.bcccb.', '.bcwcb.', '.bcccb.', '..bbb..'],
     dots: ['.......', '.......', 'kk.kk.kk', 'kk.kk.kk', '.......'],
+    gear: ['...ww...', '.w.ww.w.', '..wwww..', 'wwwkkwww', 'wwwkkwww', '..wwww..', '.w.ww.w.', '...ww...'],
+    ok: ['.......w', '......ww', '.....ww.', 'w...ww..', 'ww.ww...', '.www....', '..w.....'],
+    plus: ['..kk..', '..kk..', 'kkkkkk', 'kkkkkk', '..kk..', '..kk..'],
+    minus: ['kkkkkk', 'kkkkkk'],
+    magnet: ['..rrrrww......', '.rrrrrww......', 'rrrRRRss......', 'rrr.......oo..', 'rr.......owoo.', 'rr.......oooO.', 'rrr.......oO..', 'rrrrrrww......', '.rrrrrww......', '..RRRRss......'],
+    mouse: ['.....kkkkk.....', '....kwwkwwk....', '....kwwowwk....', '..y.kwwowwk.y..', '.yy.kwwkwwk.yy.', 'yyy.kkkkkkk.yyy', '.yy.kwwwwwk.yy.', '..y.kwwwwwk.y..', '....kwwwwwk....', '....kwwwwwk....', '.....kkkkk.....'],
     heart: ['.rr.rr.', 'rprrrrr', 'rrrrrrr', '.rrrrr.', '..rrr..', '...r...'],
   };
   const DIG = ['01110100011001110101110011000101110', '00100011000010000100001000010001110', '01110100010000100110010001000011111', '01110100010000100110000011000101110', '00010001100101010010111110001000010', '11111100001111000001000011000101110', '01110100001000011110100011000101110', '11111000010001000100010000100001000', '01110100011000101110100011000101110', '01110100011000101111000010000101110'];
@@ -353,7 +368,8 @@ const PingPong = (() => {
   function shake(n) { if (!reduce) G.shk = n; }
 
   // ---------- 流程：选难度 → 打球 → 结果 ----------
-  function show(name) { G.view = name; G.root.dataset.view = name; G.btns.forEach(b => { b.el.hidden = !b.on.includes(name) || (b.id === 'leave' && !G.opts.onClose); }); }
+  function show(name) { G.view = name; G.set = false; refresh(); G.btns.forEach(b => b.paint()); }
+  function refresh() { G.root.dataset.view = G.set ? 'set' : G.view; G.btns.forEach(b => { b.el.hidden = !b.on.includes(G.view) || (b.id === 'leave' && !G.opts.onClose) || (b.row != null && (!G.set || (b.row === 1 && G.touch))); }); }
   function begin(level) {
     G.level = level; G.game = new PPGame({ level, target: G.opts.target || 7, on: onGame }); Object.assign(G.game.pad, { tx: G.aim[0], tz: G.aim[1] }); G.confetti = []; G.T.joy = G.T.sad = 0; G.end = null; show('play'); emote('bang', 0.9); G.game.start();
   }
@@ -392,12 +408,22 @@ const PingPong = (() => {
       const word = e.win ? 'WIN' : 'LOSE', s = Math.max(3, Math.min(6, Math.floor(L.W / 48))), st = 6 * s + 2, tw = word.length * st - s - 2, x0 = Math.round(L.cx - tw / 2), y0 = Math.round(L.H * 0.56);
       for (let i = 0; i < word.length; i++) { const k = ppClamp((e.t - i * 0.09) / 0.22, 0, 1); if (k <= 0) continue; const y = y0 - Math.round((1 - k) * 30 + (k >= 1 ? Math.max(0, Math.sin(now * 5 - i * 0.7)) * 2 : 0)), x = x0 + i * st; for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [1, -1], [-1, 1], [0, 2], [1, 2], [-1, 2], [0, 3]]) glyph(g, LET[word[i]], x + a, y + b, s, '#2a1c33'); glyph(g, LET[word[i]], x, y, s, e.win ? '#ffd75a' : '#a9b8e8'); g.save(); g.beginPath(); g.rect(x, y, 5 * s, 3 * s); g.clip(); glyph(g, LET[word[i]], x, y, s, e.win ? '#fff0b0' : '#dbe4ff'); g.restore(); }
     }
+    if (G.set) drawSet(g);
     if (G.flip) { G.flip[1] -= dt; if (G.flip[1] <= 0) G.flip = null; }
   }
+  const SET = { w: 142, row: 28 }, setAt = () => [Math.round(G.L.cx - SET.w / 2), Math.round(G.L.H * 0.385)];      // 操作设置面板，画布多大都在中间
+  function drawSet(g) {
+    const rows = G.touch ? 1 : 2, [x0, y0] = setAt(); panel(g, x0, y0, SET.w, 8 + rows * SET.row, '#57446f', '#7d679a', '#3d2f54');
+    for (let i = 0; i < rows; i++) {
+      const [ic, max] = ROWS[i], n = i ? max + 1 : max, v = PREF[prefKey(i)] + (i ? 1 : 0), y = y0 + 8 + i * SET.row, w = Math.max(...ICON[ic].map(r => r.length)); icon(g, ic, x0 + 9 + ((15 - w) >> 1), y + 10 - (ICON[ic].length >> 1));
+      for (let k = 0; k < n; k++) { const x = x0 + 86 - ((n * 11 - 2) >> 1) + k * 11; g.fillStyle = '#2a1c33'; g.fillRect(x, y + 5, 9, 10); g.fillStyle = k < v ? '#ff9a3f' : '#3d2f54'; g.fillRect(x + 1, y + 6, 7, 8); if (k < v) { g.fillStyle = '#ffd9a0'; g.fillRect(x + 1, y + 6, 7, 1); } }
+    }
+  }
   function button(id, on, label, w, h, paint, fn, cls) {
-    const el = document.createElement('button'), c = mk(w, h); el.type = 'button'; el.className = 'pp-b ' + (cls || ''); el.setAttribute('aria-label', label); el.appendChild(c); (cls === 'top' ? G.topbar : cls === 'left' ? G.leftbar : G.bar).appendChild(el);
-    const b = { id, on, el, paint() { const g = c.getContext('2d'); g.clearRect(0, 0, w, h); paint(g, w, h); c.style.width = `calc(var(--px) * ${w})`; c.style.height = `calc(var(--px) * ${h})`; } };
-    el.addEventListener('click', (e) => { e.stopPropagation(); Snd.wake(); Snd.play('tap', 0.5); fn(b); }); el.addEventListener('pointerdown', (e) => { e.stopPropagation(); Snd.wake(); }); G.btns.push(b); return b;
+    const el = document.createElement('button'), c = mk(w, h); el.type = 'button'; el.className = 'pp-b ' + (cls || ''); el.setAttribute('aria-label', label); el.appendChild(c); (cls === 'top' ? G.topbar : cls === 'left' ? G.leftbar : cls ? G.stage : G.bar).appendChild(el);
+    const at = Array.isArray(cls) && cls; if (at) el.className = 'pp-b pp-at';
+    const b = { id, on, el, paint() { const g = c.getContext('2d'); g.clearRect(0, 0, w, h); paint(g, w, h); c.style.width = `calc(var(--px) * ${w})`; c.style.height = `calc(var(--px) * ${h})`; if (at && G.L) { const [x, y] = setAt(); el.style.left = `calc(var(--px) * ${x + at[0] + w / 2})`; el.style.top = `calc(var(--px) * ${y + at[1] + h / 2})`; } } };
+    el.addEventListener('click', (e) => { e.stopPropagation(); Snd.wake(); Snd.play('tap', 0.5); fn(b); }); el.addEventListener('pointerdown', (e) => { e.stopPropagation(); Snd.wake(); device(e); }); G.btns.push(b); return b;
   }
   function buildUI() {
     const cream = (g, w, h) => panel(g, 0, 0, w, h, '#fff0d2', '#ffffff', '#e0bd92'), dark = (g, w, h) => panel(g, 0, 0, w, h, '#57446f', '#7d679a', '#3d2f54');
@@ -405,6 +431,8 @@ const PingPong = (() => {
     button('again', ['end'], '再来一局', 48, 27, (g, w, h) => { panel(g, 0, 0, w, h, '#e8653f', '#ff9a6a', '#b0442f'); icon(g, 'again', 19, 8); }, () => begin(G.level));
     button('menu', ['end'], '选难度', 34, 27, (g, w, h) => { cream(g, w, h); icon(g, 'carrot', 12, 7); }, () => { G.end = null; G.confetti = []; G.T.joy = G.T.sad = 0; G.game = new PPGame({ on: onGame }); show('menu'); });
     button('mute', ['menu', 'play', 'end'], '声音', 20, 20, (g, w, h) => { dark(g, w, h); icon(g, Snd.muted ? 'sndOff' : 'sndOn', 6, 5); }, (b) => { Snd.toggle(); b.paint(); }, 'top');
+    button('set', ['menu', 'play', 'end'], '操作设置', 20, 20, (g, w, h) => { dark(g, w, h); icon(g, G.set ? 'ok' : 'gear', 6, G.set ? 6 : 5); }, () => setting(!G.set), 'top');
+    ROWS.forEach(([, max], row) => [-1, 1].forEach(d => { button((d < 0 ? 'minus' : 'plus') + row, ['menu', 'play', 'end'], (row ? '灵敏度' : '自动对准') + (d < 0 ? '减' : '加'), 20, 20, (g, w, h) => { g.globalAlpha = PREF[prefKey(row)] === (d < 0 ? 0 : max) ? 0.4 : 1; cream(g, w, h); icon(g, d < 0 ? 'minus' : 'plus', 7, d < 0 ? 8 : 6); g.globalAlpha = 1; }, () => setPref(row, d), [d < 0 ? 32 : 119, 8 + row * SET.row]).row = row; }));
     button('leave', ['menu', 'play', 'end'], '离开', 20, 20, (g, w, h) => { dark(g, w, h); icon(g, 'close', 6, 5); }, () => { const f = G.opts.onClose; close(); f && f(); }, 'left');
   }
   // 图图的小头像（给比分牌用）
@@ -417,9 +445,10 @@ const PingPong = (() => {
   function tick(dt, now) {
     layout(); const g = G.game, L = G.L, T = G.T; T.dt = dt;
     if (G.slowT > 0) { G.slowT -= dt; if (G.slowT <= 0) g.slow = 1; }
-    if (G.keys.size) { const k = (a, b) => (G.keys.has(a) || G.keys.has(b) ? 1 : 0); G.aim[0] = ppClamp(G.aim[0] + (k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA')) * dt * 2.4, -1.15, 1.15); G.aim[1] = ppClamp(G.aim[1] + (k('ArrowDown', 'KeyS') - k('ArrowUp', 'KeyW')) * dt * 2.6, PP.FRONT, PP.BACK); }
+    g.help = PREF[prefKey(0)];
+    if (G.keys.size && !G.set) { const v = SPEED[PREF.speed] / SPEED[2], k = (a, b) => (G.keys.has(a) || G.keys.has(b) ? 1 : 0); G.aim[0] = ppClamp(G.aim[0] + (k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA')) * dt * 2.4 * v, -1.15, 1.15); G.aim[1] = ppClamp(G.aim[1] + (k('ArrowDown', 'KeyS') - k('ArrowUp', 'KeyW')) * dt * 2.6 * v, PP.FRONT, PP.BACK); }
     if (G.view === 'play') g.aim(G.aim[0], G.swing > 0 ? Math.max(1, G.aim[1] - 0.8) : G.aim[1]); else g.aim(0.42, 1.8); if (G.swing > 0) G.swing -= dt;
-    if (G.view !== 'end' || g.phase !== 'over') g.update(dt);
+    if (!(G.set && G.view === 'play') && (G.view !== 'end' || g.phase !== 'over')) g.update(dt);
     L.camX += (ppClamp(g.pad.x * 0.17, -0.2, 0.2) - L.camX) * (1 - Math.exp(-dt * 5));
     let sx = 0, sy = 0; if (G.shk > 0) { sx = Math.round((Math.random() - 0.5) * G.shk * 2); sy = Math.round((Math.random() - 0.5) * G.shk * 2); G.shk -= dt * 14; }
     G.gl.style.transform = sx || sy ? `translate(calc(var(--px) * ${sx}), calc(var(--px) * ${sy}))` : '';
@@ -444,28 +473,32 @@ const PingPong = (() => {
   }
 
   // ---------- 操作：球拍跟着手指 / 鼠标，往上推就是往前挥 ----------
+  function device(e) { const t = e.pointerType === 'touch'; if (G.touch !== t) { G.touch = t; refresh(); } }
+  const hit = () => { if (G.game.phase === 'serve') G.game.serve(); else G.swing = 0.14; };
   function point(e) {
     const r = G.root.getBoundingClientRect(), L = G.L; if (!L) return; const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;
-    const x = ((L.rot ? dy : dx) + L.sw / 2) / L.css, y = ((L.rot ? -dx : dy) + L.sh / 2) / L.css - (e.pointerType === 'touch' ? 22 : 0);
-    const h = L.camY - (PP.H + 0.17), d = y > L.r + 4 ? L.f * h / (y - L.r) : 99, z = ppClamp(CAM_Z - d, PP.FRONT, PP.BACK); G.aim = [ppClamp((x - L.cx) * (CAM_Z - z) / L.f, -1.15, 1.15), z]; G.swing = 0;
+    let x = ((L.rot ? dy : dx) + L.sw / 2) / L.css, y = ((L.rot ? -dx : dy) + L.sh / 2) / L.css; const h = L.camY - (PP.H + 0.17);
+    if (G.touch) { y -= 22; G.swing = 0; } else { const y0 = L.r + L.f * h / (CAM_Z - 1.8), s = SPEED[PREF.speed]; x = L.cx + (x - L.cx) * s; y = y0 + (y - y0) * s; }      // 鼠标：以平时站的位置为中心放大
+    const d = y > L.r + 4 ? L.f * h / (y - L.r) : 99, z = ppClamp(CAM_Z - d, PP.FRONT, PP.BACK); G.aim = [ppClamp((x - L.cx) * (CAM_Z - z) / L.f, -1.15, 1.15), z];
   }
   function bind() {
     const el = G.root, on = (t, ev, f, o) => { t.addEventListener(ev, f, o); G.off.push(() => t.removeEventListener(ev, f, o)); };
-    on(el, 'pointerdown', (e) => { Snd.wake(); if (e.pointerType === 'mouse' && e.button) return; try { el.setPointerCapture(e.pointerId); } catch (x) { /* 合成事件没有指针 */ } G.down = [e.clientX, e.clientY, e.timeStamp]; if (G.pid == null || e.pointerType === 'mouse') G.pid = e.pointerId; point(e); if (e.pointerType === 'mouse' && G.view === 'play') G.game.serve(); });
-    on(el, 'pointermove', (e) => { if (e.pointerType === 'touch' && e.pointerId !== G.pid) return; point(e); });
+    on(el, 'pointerdown', (e) => { Snd.wake(); if (e.pointerType === 'mouse' && e.button) return; try { el.setPointerCapture(e.pointerId); } catch (x) { /* 合成事件没有指针 */ } device(e); if (G.set) return setting(false); G.down = [e.clientX, e.clientY, e.timeStamp]; if (G.pid == null || e.pointerType === 'mouse') G.pid = e.pointerId; point(e); if (e.pointerType === 'mouse' && G.view === 'play') hit(); });
+    on(el, 'pointermove', (e) => { device(e); if (G.set || (e.pointerType === 'touch' && e.pointerId !== G.pid)) return; point(e); });
     const up = (e) => { if (e.pointerId === G.pid) G.pid = null; const d = G.down; if (d && e.type === 'pointerup' && e.pointerType !== 'mouse' && e.timeStamp - d[2] < 280 && Math.hypot(e.clientX - d[0], e.clientY - d[1]) < 14 && G.view === 'play') G.game.serve(); G.down = null; };
     on(el, 'pointerup', up); on(el, 'pointercancel', up); on(el, 'contextmenu', (e) => e.preventDefault()); on(el, 'touchmove', (e) => e.preventDefault(), { passive: false });
     const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS'];
-    on(window, 'keydown', (e) => { if (G.view !== 'play') return; if (KEYS.includes(e.code)) { G.keys.add(e.code); e.preventDefault(); } else if (e.code === 'Space') { e.preventDefault(); Snd.wake(); if (e.repeat) return; if (G.game.phase === 'serve') G.game.serve(); else G.swing = 0.14; } });
+    on(window, 'keydown', (e) => { if (e.code === 'Escape' && !e.repeat && (G.set || G.view === 'play')) { G.touch = false; return setting(!G.set); } if (G.view !== 'play' || G.set) return; if (KEYS.includes(e.code)) { G.touch = false; G.keys.add(e.code); e.preventDefault(); } else if (e.code === 'Space') { e.preventDefault(); Snd.wake(); if (!e.repeat) hit(); } });
     on(window, 'keyup', (e) => G.keys.delete(e.code)); on(window, 'blur', () => G && G.keys.clear());
   }
 
   const CSS = `.pp-root{position:fixed;inset:0;z-index:900;overflow:hidden;background:#1c1226;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;cursor:none}
 .pp-stage{position:absolute;left:50%;top:50%;overflow:hidden}
 .pp-root canvas{image-rendering:pixelated;image-rendering:crisp-edges;image-rendering:pixelated;display:block}.pp-gl,.pp-ui{position:absolute;left:0;top:0}.pp-ui{pointer-events:none}
-.pp-root[data-view=menu],.pp-root[data-view=end]{cursor:default}
+.pp-root[data-view=menu],.pp-root[data-view=end],.pp-root[data-view=set]{cursor:default}
 .pp-bar{position:absolute;left:0;right:0;bottom:calc(var(--px)*12);display:flex;justify-content:center;gap:calc(var(--px)*6);pointer-events:none}
-.pp-top{position:absolute;right:calc(var(--px)*4);top:calc(var(--px)*4);display:flex;gap:calc(var(--px)*2);pointer-events:none}
+.pp-top{position:absolute;right:calc(var(--px)*4);top:calc(var(--px)*4);display:flex;flex-direction:column;gap:calc(var(--px)*3);pointer-events:none}
+.pp-at{position:absolute;transform:translate(-50%,-50%)}
 .pp-left{right:auto;left:calc(var(--px)*4)}
 .pp-b{pointer-events:auto;border:0;padding:0;margin:0;background:none;cursor:pointer;min-width:44px;min-height:44px;display:grid;place-items:center;border-radius:0}.pp-b[hidden]{display:none}
 .pp-b canvas{transition:none}.pp-b:hover canvas{transform:translateY(calc(var(--px)*-1))}.pp-b:active canvas{transform:translateY(var(--px))}.pp-b:focus-visible{outline:calc(var(--px)*1) solid #ffd75a;outline-offset:0}`;
@@ -476,7 +509,7 @@ const PingPong = (() => {
     const root = document.createElement('div'); root.className = 'pp-root'; (opts.parent || document.body).appendChild(root); if (opts.parent) root.style.position = 'absolute';
     const gl = document.createElement('canvas'), ui = document.createElement('canvas'), bar = document.createElement('div'), top = document.createElement('div'), left = document.createElement('div'); gl.className = 'pp-gl'; ui.className = 'pp-ui'; bar.className = 'pp-bar'; top.className = 'pp-top'; left.className = 'pp-top pp-left'; const stage = document.createElement('div'); stage.className = 'pp-stage'; stage.append(gl, ui, bar, left, top); root.append(stage);
     let rd; try { rd = new THREE.WebGLRenderer({ canvas: gl, antialias: false, alpha: false, preserveDrawingBuffer: !!opts.capture }); } catch (e) { root.remove(); return false; }
-    G = { opts, root, stage, gl, ui, bar, topbar: top, leftbar: left, rd, btns: [], parts: [], tr: [], tilt: [0, 0], keys: new Set(), off: [], aim: [0.15, 1.8], idle: 0, confetti: [], shk: 0, slowT: 0, swing: 0, view: '', T: { dt: 0, hx: 0.27, hy: 1, hz: PAD_Z, rx: 0, rz: 0, ph: 0, y: 0, steps: 0, lastStep: 0, lean: 0, leanV: 0, hair: 0, hairV: 0, sq: 1, sqV: 0, joy: 0, sad: 0, emoT: 0, emoN: 1 } };
+    G = { opts, root, stage, gl, ui, bar, topbar: top, leftbar: left, rd, btns: [], parts: [], tr: [], tilt: [0, 0], keys: new Set(), off: [], aim: [0.15, 1.8], idle: 0, confetti: [], shk: 0, slowT: 0, swing: 0, view: '', set: false, touch: COARSE, T: { dt: 0, hx: 0.27, hy: 1, hz: PAD_Z, rx: 0, rz: 0, ph: 0, y: 0, steps: 0, lastStep: 0, lean: 0, leanV: 0, hair: 0, hairV: 0, sq: 1, sqV: 0, joy: 0, sad: 0, emoT: 0, emoN: 1 } };
     Snd.init(); const me = G, img = new Image();
     img.onload = () => { if (G !== me) return; G.doll = new Doll(img); G.face = makeFace(img); buildScene(); buildUI(); bind(); G.game = new PPGame({ on: onGame }); show('menu'); if (opts.level != null) begin(opts.level); if (!opts.manual) G.raf = requestAnimationFrame(frame); if (opts.onReady) opts.onReady(); };
     img.src = PP_ASSETS.sheet; return true;

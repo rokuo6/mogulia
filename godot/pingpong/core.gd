@@ -23,6 +23,7 @@ const WALL_Z := -3.5
 const WALL_X := 3.4
 const BODY_Z := -1.78
 const REACH := Vector2(0.6, 2.7)   # 玩家球拍能到的最前、最后
+const HELP: Array[float] = [0.0, 0.15, 0.32, 9.0]     # 自动对准 0～3 档，最多帮玩家把球拍往球那边挪多远
 const TOP := H + R             # 球放在台面上时球心的高度
 const CORD_Y := H + NET        # 网顶
 
@@ -235,6 +236,8 @@ var ball := Ball.new()
 
 var pad := Vector3(0.15, 0.95, 1.8)                  # 玩家球拍
 var pad_v := Vector3.ZERO
+var hand_v := Vector2.ZERO                           # 玩家自己的手速 (x, z)
+var help := 0                                        # 自动对准：0 关，3 全自动，玩家只管挥
 var pad_aim := Vector2(0.15, 1.8)                    # 玩家想让球拍去的 (x, z)
 var pad_y := 0.95
 var peak := 0.0                                      # 最近往前挥得多快
@@ -256,6 +259,9 @@ var _armed := false
 var _over := false
 var _power := 0.0
 var _pad_old := Vector3.ZERO
+var _hand := Vector2(0.15, 1.8)
+var _shift := Vector2.ZERO                           # 自动对准把球拍挪了多少
+var _grip := 0.0
 var _prev_pz := NAN
 var _path_p := PackedVector3Array()                  # 预测的轨迹：位置、时间、已经落台几次
 var _path_t := PackedFloat64Array()
@@ -292,6 +298,13 @@ func serve() -> void:
 		happened.emit(&"toss", {})
 
 
+## 暂停回来：球已经飞起来的话这一分重打，免得一回来就漏球
+func redo() -> void:
+	if phase == Phase.RALLY or (phase == Phase.SERVE and tossed):
+		_was_serve = false
+		_next()
+
+
 func update(real: float) -> void:
 	real = clampf(real, 0.0005, 0.05)
 	_move_pad(real)
@@ -307,7 +320,7 @@ func update(real: float) -> void:
 				tossed = true
 				ball.v.y = 1.5
 		else:                                        # 往前一挥就发球
-			if pad_v.z > -0.4:
+			if hand_v.y > -0.4:
 				_armed = true
 			if _armed and peak > 1.7:
 				serve()
@@ -400,47 +413,67 @@ func _hit_by(p_who: int, v: Vector3, w: Vector3, info: Dictionary) -> void:
 func _move_pad(dt: float) -> void:
 	var old := pad
 	var k := 1.0 - exp(-dt * 26.0)
-	var tx := pad_aim.x
-	var tz := maxf(1.42, pad_aim.y) if phase == Phase.SERVE and who == 0 else pad_aim.y
-	pad_y = H + 0.17
-	if last == 1 and phase == Phase.RALLY and not _path_p.is_empty():       # 高度自动跟着球走，左右稍微帮一点
-		var need := 1 if _need_own else 0
-		var own := -1
-		var near := -1
-		for i in _path_p.size():
-			var z := _path_p[i].z
-			if near < 0 and z >= pad.z:
-				near = i
-			if z >= pad.z - 0.06 and _path_n[i] > need:
-				own = i
-				break
-		if own < 0:
-			own = near
-		if own >= 0:
-			pad_y = clampf(_path_p[own].y, H - (0.05 if pad.z < 1.45 else 0.4), H + 0.62)      # 退到台子后面可以救低球
-			var d := _path_p[own].x - tx
-			var help: float = lv.assist
-			if absf(d) < 0.3:
-				tx += clampf(d, -help, help)
 	var m := 11.0 * dt
-	pad.x += clampf((tx - pad.x) * k, -m, m)
-	pad.z += clampf((tz - pad.z) * k, -m, m)
-	pad.y += (pad_y - pad.y) * (1.0 - exp(-dt * 14.0))
+	var to := pad_aim
+	if phase == Phase.SERVE and who == 0:
+		to.y = maxf(1.42, to.y)
+	var hand := _hand                                                        # 玩家自己的手，力度和方向只看它，不算自动对准挪的
+	_hand += ((to - _hand) * k).clampf(-m, m)
+	var land := _landing()
+	pad_y = H + 0.17
+	if land >= 0:
+		_follow(to, land)
+	_grip = move_toward(_grip, 1.0 if land >= 0 else 0.0, dt * 5.0)          # 慢慢靠过去，打完再慢慢还给手
+	to += _shift * smoothstep(0.0, 1.0, _grip)
+	pad.x += clampf((to.x - pad.x) * k, -m, m)
+	pad.z += clampf((to.y - pad.z) * k, -m, m)
+	pad.y += (pad_y - pad.y) * k
 	var f := minf(1.0, dt * 30.0)
 	pad_v.x += ((pad.x - old.x) / dt - pad_v.x) * f
 	pad_v.z += ((pad.z - old.z) / dt - pad_v.z) * f
-	peak = maxf(peak * exp(-dt * 9.0), -pad_v.z)
+	hand_v += ((_hand - hand) / dt - hand_v) * f
+	peak = maxf(peak * exp(-dt * (4.0 if help else 9.0)), -hand_v.y)         # 有辅助时，推早了的那一下多留一会儿
 	_pad_old = old
+
+
+## 球过来时，它落在玩家这半台是轨迹里的第几个点；不会落进来就是 -1
+func _landing() -> int:
+	if last != 1 or phase != Phase.RALLY:
+		return -1
+	var need := 2 if _was_serve else 1
+	for i in _path_p.size():
+		if _path_n[i] >= need:
+			return i if _path_p[i].z > 0.0 else -1
+	return -1
+
+
+## 高度自动跟着球走；左右和前后按 help 的档位帮忙
+func _follow(to: Vector2, land: int) -> void:
+	var own := land
+	var end := land                                                          # 落台以后，到落第二次或者掉太低之前都能打
+	while end + 1 < _path_p.size() and _path_n[end + 1] == _path_n[land] and _path_p[end + 1].y > H - 0.35:
+		end += 1
+	while own < end and _path_p[own].z < pad.z - 0.06:
+		own += 1
+	pad_y = clampf(_path_p[own].y, H - (0.05 if pad.z < 1.45 else 0.4), H + 0.62)      # 退到台子后面可以救低球
+	var d := _path_p[own].x - to.x
+	if help == 0:
+		_shift = Vector2(clampf(d, -lv.assist, lv.assist) if absf(d) < 0.3 else 0.0, 0)
+		return
+	var off := 0.0 if help == 3 else clampf(d * 0.3, -0.06, 0.06)            # 留一点偏差，还能靠拍子的左右控制方向
+	_shift.x = clampf(d - off, -HELP[help], HELP[help])
+	var back := _path_p[land].z + 0.2                                        # 别站在落点前面；落台以后玩家在挥拍，才放它冲出去
+	_shift.y = clampf(to.y, 0.0 if _bounced and peak > 1.0 else back, maxf(back, _path_p[end].z - 0.05)) - to.y
 
 
 func _player_hit(px: float, d: float) -> void:
 	var b := ball
-	var pull := pad_v.z > 1.1 and peak < 1.0
+	var pull := hand_v.y > 1.1 and peak < 1.0
 	var q := 1.0 - exp(-peak / 3.6)
-	var wild := clampf((peak - 8.0) / 5.0, 0.0, 0.5)
+	var wild := clampf((peak - 8.0) / 5.0, 0.0, 0.5) * (1.0 - minf(help, 2) * 0.5)
 	var high := b.p.y > H + 0.27
 	var edge := maxf(0.0, d / 0.16 - 0.75) * 4.0                             # 打在拍子边上就不准
-	var tx := (b.p.x - px) * 2.4 + pad_v.x * 0.2 + b.p.x * 0.2 + (rng.randf() - 0.5) * 0.25 * edge
+	var tx := (_hand.x * 0.5 if help == 3 else (b.p.x - px) * 2.4 + b.p.x * 0.2) + hand_v.x * 0.2 + (rng.randf() - 0.5) * 0.25 * edge      # 全自动时，手在哪边球就往哪边去
 	if absf(tx) > 0.55:
 		tx = signf(tx) * minf(0.95, 0.55 + (absf(tx) - 0.55) * 0.4)
 	var tz := -0.38                                                          # 往回带：搓短球，下旋
@@ -450,7 +483,7 @@ func _player_hit(px: float, d: float) -> void:
 		tz = -lerpf(0.62, 1.12, q) - wild * rng.randf()
 		T = lerpf(0.6, 0.25 if high else 0.33, q)
 		top = 35.0 + 190.0 * q
-	var w := Vector3(-top, clampf(-pad_v.x * 34.0, -130.0, 130.0), 0)
+	var w := Vector3(-top, clampf(-hand_v.x * 34.0, -130.0, 130.0), 0)
 	T *= maxf(1.0, b.p.z / 1.7)                                              # 站得远，球就飞久一点
 	var margin := 0.035 - 0.05 * edge * rng.randf()
 	var s := plan_shot(b.p, tx, tz, T, w, margin)
@@ -612,7 +645,7 @@ func _sub(dt: float, f: float) -> void:
 			var s: Array[Vector3]
 			if who == 0:
 				var q := 1.0 - exp(-peak / 3.0)
-				s = plan_serve(b.p, 1.0, clampf(b.p.x * -0.2 + pad_v.x * 0.22, -0.55, 0.55), -lerpf(0.7, 1.12, q), 20.0 + 60.0 * q)
+				s = plan_serve(b.p, 1.0, clampf(b.p.x * -0.2 + hand_v.x * 0.22, -0.55, 0.55), -lerpf(0.7, 1.12, q), 20.0 + 60.0 * q)
 			else:
 				s = plan_serve(b.p, -1.0, rng.randf_range(-0.5, 0.5), rng.randf_range(0.75, 1.1), rng.randf_range(20.0, 70.0))
 				swing_t = t

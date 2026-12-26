@@ -15,12 +15,16 @@ const ICONS := {
 }
 const WIN: Array[Texture2D] = [preload("art/win_0.png"), preload("art/win_1.png"), preload("art/win_2.png")]
 const LOSE: Array[Texture2D] = [preload("art/lose_0.png"), preload("art/lose_1.png"), preload("art/lose_2.png"), preload("art/lose_3.png")]
+const SETTING := Rect2(169, 104, 142, 28)                 # 面板的位置和每行的高度
+const SETTING_ICONS: Array[Texture2D] = [preload("art/icon_magnet.png"), preload("art/icon_mouse.png")]
 const CONFETTI: Array[Color] = [Color("#ffd75a"), Color("#e2483f"), Color("#3f86e8"), Color("#5fbf4a"), Color("#fff8ec"), Color("#ff9bb5")]
 
 var stage: Stage
 var game: Core
 var view := &"menu"
 var taught := false                   # 玩家已经会发球了，不用再示范
+
+var setting: Array[Vector2i] = []     # 操作设置面板的每一行：(亮几格, 一共几格)；空的就是没打开
 
 var _now := 0.0
 var _sparks: Array[Dictionary] = []
@@ -101,6 +105,8 @@ func _draw() -> void:
 		_draw_hand()
 	if _end_t >= 0.0:
 		_draw_end()
+	if setting:
+		_draw_setting()
 
 
 func _rect(at: Vector2, size: Vector2, c: Color) -> void:
@@ -151,6 +157,28 @@ func _draw_score(who: int) -> void:
 		_rect(b + Vector2(1, 0), Vector2(4, 6), Color("#4a2338"))
 		_rect(b + Vector2(1, 1), Vector2(4, 4), Color("#ff9a3f"))
 		_rect(b + Vector2(1, 1), Vector2(2, 1), Color("#fff3d8"))
+
+
+## 磁铁：自动对准；鼠标：灵敏度。加减按钮在 pingpong.gd
+func _draw_setting() -> void:
+	var o := SETTING.position
+	var s := Vector2(SETTING.size.x, 8 + setting.size() * SETTING.size.y)
+	_rect(o + Vector2(1, 0), s - Vector2(2, 0), DARK)
+	_rect(o + Vector2(0, 1), s - Vector2(0, 2), DARK)
+	_rect(o + Vector2(1, 1), s - Vector2(2, 2), Color("#57446f"))
+	_rect(o + Vector2(1, 1), Vector2(s.x - 2, 1), Color("#7d679a"))
+	_rect(o + Vector2(1, s.y - 3), Vector2(s.x - 2, 2), Color("#3d2f54"))
+	for i in setting.size():
+		var row := o + Vector2(0, 8 + i * SETTING.size.y)
+		var tex := SETTING_ICONS[i]
+		draw_texture(tex, row + Vector2(9 + (15 - tex.get_width()) / 2, 10 - tex.get_height() / 2))
+		for k in setting[i].y:
+			var at := row + Vector2(86 - (setting[i].y * 11 - 2) / 2 + k * 11, 5)
+			var lit := k < setting[i].x
+			_rect(at, Vector2(9, 10), DARK)
+			_rect(at + Vector2(1, 1), Vector2(7, 8), Color("#ff9a3f") if lit else Color("#3d2f54"))
+			if lit:
+				_rect(at + Vector2(1, 1), Vector2(7, 1), Color("#ffd9a0"))
 
 
 ## 小手示范往前一挥

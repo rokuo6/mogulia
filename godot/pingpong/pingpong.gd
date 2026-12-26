@@ -9,7 +9,8 @@ extends Control
 ##     g.finished.connect(func(r): ...)    # 打完：{ win, score = [玩家, 图图], best = 最长回合, level }
 ##     add_child(g)
 ##
-## 操作：鼠标 / 触屏拖动球拍，往前推就是挥拍；方向键或 WASD 移动、空格挥拍；手柄左摇杆或十字键移动、A 挥拍。
+## 操作：鼠标 / 触屏拖动球拍，往前推就是挥拍，鼠标点一下也行；方向键或 WASD 移动、空格挥拍；手柄左摇杆或十字键移动、A 挥拍。
+## 右上角的齿轮是操作设置（自动对准、灵敏度），存在 user://pingpong.cfg；打球时打开就是暂停，Esc 和手柄 Start 也能开关。
 
 signal finished(result: Dictionary)
 signal closed
@@ -31,7 +32,13 @@ const WHITE := Color.WHITE
 const GOLD := Color("#ffd75a")
 const ORANGE := Color("#ff8a34")
 
+const PREFS := "user://pingpong.cfg"
+const SPEED: Array[float] = [0.7, 1.0, 1.35, 1.8, 2.4]                   # 灵敏度，中间那档是默认
+const MOST := { help = 3, touch = 3, speed = 4 }
+
 static var muted := false                      # 这次运行里一直记着
+## help 鼠标、键盘、手柄的自动对准 0～3；touch 手指的（手指能直接按到球，默认不帮）；speed 灵敏度 0～4
+static var prefs := {}
 
 @export_enum("让玩家选:-1", "简单:0", "普通:1", "困难:2") var level := -1
 @export_range(1, 21) var target := 7
@@ -48,6 +55,11 @@ var _buttons := Control.new()
 var _shown_in := {}                            # 按钮 → 在哪些界面出现
 var _aim := Vector2(0.15, 1.8)
 var _swing := 0.0
+var _setting := false                          # 操作设置开着
+var _rows := {}                                # 设置里的加减按钮 → 第几行
+var _steps := {}                               # 设置里的加减按钮 → 加还是减
+var _gear: PixelButton
+var _touch := false                            # 最近用的是手指
 var _slow := 0.0
 var _now := 0.0
 var _keys := false                             # 最近用的是键盘 / 手柄，不是鼠标
@@ -59,6 +71,7 @@ var _voice := 0
 
 func _ready() -> void:
 	clip_contents = true
+	_load_prefs()
 	var bg := ColorRect.new()
 	bg.color = Color("#1c1226")
 	bg.set_anchors_preset(PRESET_FULL_RECT)
@@ -131,9 +144,23 @@ func _new_game() -> void:
 func _show(view: StringName) -> void:
 	_view = view
 	hud.view = view
+	_setting = false
+	_refresh()
+
+
+func _refresh() -> void:
 	for b: PixelButton in _shown_in:
-		b.visible = view in _shown_in[b]
-		b.focus_mode = FOCUS_NONE if view == &"play" else FOCUS_ALL       # 打球时空格和 A 是挥拍，不能误按到按钮
+		b.visible = _view in _shown_in[b] and (not _rows.has(b) or (_setting and (_rows[b] == 0 or not _touch)))
+		b.focus_mode = FOCUS_NONE if _view == &"play" and not _setting else FOCUS_ALL       # 打球时空格和 A 是挥拍，不能误按到按钮
+	for b: PixelButton in _rows:
+		var key := _pref_key(_rows[b])
+		b.modulate.a = 0.4 if prefs[key] == (0 if _steps[b] < 0 else MOST[key]) else 1.0
+	_gear.paint(preload("art/btn_ok.png") if _setting else preload("art/btn_gear.png"))
+	hud.setting.clear()
+	if _setting:
+		hud.setting.append(Vector2i(prefs[_pref_key(0)], 3))
+		if not _touch:
+			hud.setting.append(Vector2i(prefs.speed + 1, 5))
 	_focus_first()
 
 
@@ -146,19 +173,19 @@ func _process(dt: float) -> void:
 		_slow -= dt
 		if _slow <= 0.0:
 			game.slow = 1.0
-	if _view == &"play":
-		var move := _move_input()
-		_aim += move * Vector2(2.4, 2.6) * dt
+	game.help = prefs[_pref_key(0)]
+	if _view == &"play" and not _setting:
+		_aim += _move_input() * Vector2(2.4, 2.6) * dt * SPEED[prefs.speed] / SPEED[2]
 		_aim = _aim.clamp(Vector2(-1.15, Core.REACH.x), Vector2(1.15, Core.REACH.y))
 		game.aim(_aim.x, maxf(1.0, _aim.y - 0.8) if _swing > 0.0 else _aim.y)
-	else:
+	elif _view != &"play":
 		game.aim(0.42, 1.8)
 	_swing -= dt
-	if game.phase != Core.Phase.OVER:
+	if game.phase != Core.Phase.OVER and not (_setting and _view == &"play"):
 		game.update(dt)
 	stage.update(game, dt, _now, _view == &"play")
 	hud.update(dt, _now)
-	_show_cursor(_view != &"play" or _over_button() or not is_visible_in_tree())
+	_show_cursor(_view != &"play" or _setting or _over_button() or not is_visible_in_tree())
 
 
 func _layout() -> void:
@@ -171,17 +198,25 @@ func _layout() -> void:
 # ---------- 操作：球拍跟着鼠标，往上推就是往前挥 ----------
 
 func _gui_input(e: InputEvent) -> void:
-	if not (e is InputEventMouse) or _view != &"play":
+	if _setting and e is InputEventMouseButton and e.pressed:             # 点面板外面就关掉
+		_open_setting(false)
+		accept_event()
 		return
-	var touch := e.device == InputEvent.DEVICE_ID_EMULATION              # 手指会挡住球拍，所以往上错开一点
-	var px: Vector2 = (e.position - _screen.position) / _screen.scale - Vector2(0, 22 if touch else 0)
+	if not (e is InputEventMouse) or _view != &"play" or _setting:
+		return
+	var px: Vector2 = (e.position - _screen.position) / _screen.scale
+	if _touch:                                                           # 手指会挡住球拍，所以往上错开一点
+		px.y -= 22
+		_swing = 0.0
+	else:                                                                # 鼠标：以平时站的位置为中心放大
+		var home := Vector2(CANVAS.x / 2, Stage.HORIZON + Stage.F * (Stage.CAM_Y - Core.H - 0.17) / (Stage.CAM_Z - 1.8))
+		px = home + (px - home) * SPEED[prefs.speed]
 	_aim = stage.unproject(px)
 	_aim.x = clampf(_aim.x, -1.15, 1.15)
-	_swing = 0.0
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
-		if not touch:
+		if not _touch:
 			if e.pressed:
-				game.serve()
+				_hit()
 		elif e.pressed:
 			_touch_from = px
 			_touch_at = _now
@@ -190,17 +225,36 @@ func _gui_input(e: InputEvent) -> void:
 	accept_event()
 
 
+## 发球，或者往前挥一下
+func _hit() -> void:
+	if game.phase == Core.Phase.SERVE:
+		game.serve()
+	else:
+		_swing = 0.14
+
+
 func _input(e: InputEvent) -> void:
+	var touch := _touch
 	if e is InputEventMouse:
+		_touch = e.device == InputEvent.DEVICE_ID_EMULATION
 		_set_keys(false)
 	elif e is InputEventKey or e is InputEventJoypadButton or (e is InputEventJoypadMotion and absf(e.axis_value) > 0.5):
+		_touch = false
 		_set_keys(true)
+	if touch != _touch:
+		_refresh()
 
 
 func _unhandled_input(e: InputEvent) -> void:
 	if not is_visible_in_tree():
 		return
-	if _view != &"play":
+	if e.is_pressed() and not e.is_echo():
+		var esc: bool = (e is InputEventKey and e.keycode == KEY_ESCAPE) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_START)
+		if (esc and (_setting or _view == &"play")) or (_setting and e is InputEventJoypadButton and e.button_index == JOY_BUTTON_B):
+			_open_setting(not _setting)
+			get_viewport().set_input_as_handled()
+			return
+	if _view != &"play" or _setting:
 		if e is InputEventJoypadButton and e.button_index == JOY_BUTTON_A:   # Godot 默认没把 A 当成确认键
 			var ok := InputEventAction.new()
 			ok.action = &"ui_accept"
@@ -211,10 +265,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not e.is_pressed() or e.is_echo():
 		return
 	if (e is InputEventKey and e.physical_keycode == KEY_SPACE) or (e is InputEventJoypadButton and e.button_index in [JOY_BUTTON_A, JOY_BUTTON_RIGHT_SHOULDER]):
-		if game.phase == Core.Phase.SERVE:
-			game.serve()
-		else:
-			_swing = 0.14
+		_hit()
 		get_viewport().set_input_as_handled()
 
 
@@ -243,12 +294,12 @@ func _set_keys(on: bool) -> void:
 
 ## 用键盘或手柄时，菜单里总有一个按钮是选中的
 func _focus_first() -> void:
-	if not _keys or _view == &"play" or not is_visible_in_tree():
+	if not _keys or (_view == &"play" and not _setting) or not is_visible_in_tree():
 		return
 	var now := get_viewport().gui_get_focus_owner()
 	if now and now.is_visible_in_tree() and _buttons.is_ancestor_of(now):
 		return
-	for b: PixelButton in _shown_in:
+	for b: PixelButton in _rows.keys() + _shown_in.keys():
 		if b.visible:
 			b.grab_focus()
 			return
@@ -278,6 +329,13 @@ func _build_buttons() -> void:
 	_button(preload("art/btn_menu.png"), Vector2(250, 231), "选难度", [&"end"], _to_menu)
 	var mute := _button(_mute_icon(), Vector2(456, 4), "声音", ALL, func() -> void: muted = not muted)
 	mute.pressed.connect(func() -> void: mute.paint(_mute_icon()))
+	_gear = _button(preload("art/btn_gear.png"), Vector2(456, 27), "操作设置", ALL, func() -> void: _open_setting(not _setting))
+	for row in 2:
+		for step: int in [-1, 1]:
+			var at := Hud.SETTING.position + Vector2(32 if step < 0 else 119, 8 + row * Hud.SETTING.size.y)
+			var b := _button(preload("art/btn_minus.png") if step < 0 else preload("art/btn_plus.png"), at, ["自动对准", "灵敏度"][row] + ("减" if step < 0 else "加"), ALL, _set_pref.bind(row, step))
+			_rows[b] = row
+			_steps[b] = step
 	if closable:
 		_button(preload("art/btn_close.png"), Vector2(4, 4), "离开", ALL, closed.emit)
 
@@ -294,6 +352,40 @@ func _button(tex: Texture2D, at: Vector2, label: String, views: Array[StringName
 
 func _mute_icon() -> Texture2D:
 	return preload("art/btn_sound_off.png") if muted else preload("art/btn_sound_on.png")
+
+
+# ---------- 操作设置 ----------
+
+## 打球时打开就是暂停
+func _open_setting(on: bool) -> void:
+	_setting = on
+	if not on and _view == &"play":
+		game.redo()
+	_refresh()
+
+
+func _pref_key(row: int) -> StringName:
+	return &"speed" if row else &"touch" if _touch else &"help"
+
+
+func _set_pref(row: int, step: int) -> void:
+	var key := _pref_key(row)
+	prefs[key] = clampi(prefs[key] + step, 0, MOST[key])
+	var f := ConfigFile.new()
+	for k: StringName in prefs:
+		f.set_value("prefs", k, prefs[k])
+	f.save(PREFS)                                  # 存不了也没关系，这次运行里还是记着
+	_refresh()
+
+
+static func _load_prefs() -> void:
+	if prefs:
+		return
+	var f := ConfigFile.new()
+	f.load(PREFS)
+	var base := { &"help": 2, &"touch": 0, &"speed": 2 }
+	for k: StringName in base:
+		prefs[k] = clampi(int(f.get_value("prefs", k, base[k])), 0, MOST[k])
 
 
 # ---------- 比赛事件 → 声音和特效 ----------
